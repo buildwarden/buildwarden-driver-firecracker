@@ -5,20 +5,21 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
 )
 
-// Clean is `warden clean`'s firecracker part: it kills VMMs recorded on a
-// slot no build holds (including VMs --keep-vms left), and removes the
-// per-build rootfs copies and work dirs of builds that are no longer running,
+// Clean is the driver's clean: it kills VMMs recorded on a slot no build
+// holds (including VMs --keep-vms left), and removes the per-build rootfs
+// copies and work dirs of builds that are no longer running and not in keep,
 // and the partial raw images of conversions that were killed.
 // tempDir is where work dirs are made (empty: the OS temp dir). It needs no
 // container runtime and returns how many resources it removed.
-func Clean(out io.Writer, tempDir string) int {
-	return reapVMMs(out) + reapWorkDirs(out, tempDir) + reapConversions(out)
+func Clean(out io.Writer, tempDir string, keep []string) int {
+	return reapVMMs(out) + reapWorkDirs(out, tempDir, keep) + reapConversions(out)
 }
 
 // reapConversions removes the *.raw.tmp a killed conversion left in ImageDir,
@@ -94,8 +95,8 @@ func reapVMMs(out io.Writer) int {
 }
 
 // reapWorkDirs removes the rootfs copies and work dirs of builds no longer
-// running.
-func reapWorkDirs(out io.Writer, tempDir string) int {
+// running, leaving those of the builds in keep.
+func reapWorkDirs(out io.Writer, tempDir string, keep []string) int {
 	removed := 0
 	if tempDir == "" {
 		tempDir = os.TempDir()
@@ -112,7 +113,7 @@ func reapWorkDirs(out io.Writer, tempDir string) int {
 	dirs = append(dirs, temps...)
 	for _, dir := range dirs {
 		id := buildIDOf(filepath.Base(dir))
-		if id == "" {
+		if id == "" || slices.Contains(keep, id) {
 			continue
 		}
 		unlock, ok, err := driver.TryHostLock(buildLockName(id))

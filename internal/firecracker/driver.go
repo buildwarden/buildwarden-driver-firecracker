@@ -1,6 +1,8 @@
 // Package firecracker is the build driver of Firecracker microVMs on a
-// Linux KVM host. It uses the qemu
-// driver's two-VM topology: the relay VM boots the unchanged Alpine relay
+// Linux KVM host, run by cmd/warden-driver-firecracker behind the driver
+// contract (Command). It is the copy of buildwarden's driver/firecracker
+// that this repository develops; the one left in buildwarden is frozen. It
+// uses the qemu driver's two-VM topology: the relay VM boots the unchanged Alpine relay
 // initramfs and is claimed over its upstream TAP; the build VM's only NIC is
 // on a per-slot host bridge whose only other port is the relay. Slots are made
 // once by `warden setup --driver firecracker`, so builds run unprivileged.

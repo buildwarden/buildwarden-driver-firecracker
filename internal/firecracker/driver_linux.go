@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
+	"github.com/buildwarden/buildwarden/driver/drivercmd"
 	"github.com/buildwarden/buildwarden/driver/linuxguest"
 	"github.com/buildwarden/buildwarden/driver/relayvm"
 	"github.com/buildwarden/buildwarden/relaycfg"
@@ -42,25 +43,11 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 		return nil, err
 	}
 	buildID := start.BuildID
-	unlockBuild, err := driver.HostLock(buildLockName(buildID))
+	slot, workDir, end, err := begin(req, buildID, pre.slots, stateSaver(start.StateFile))
 	if err != nil {
 		return nil, err
 	}
-	defer unlockBuild()
-
-	// The slot comes first so a busy host fails before the image conversion
-	// and rootfs copy, which can take minutes (UX-04).
-	slot, release, err := acquireSlot(pre.slots)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	workDir, err := driver.NewWorkDir(req, "firecracker-"+buildID)
-	if err != nil {
-		return nil, err
-	}
-	defer driver.RemoveWorkDir(req, workDir)
+	defer end()
 
 	st, err := d.stage(req, pre, workDir, buildID)
 	if err != nil {
@@ -89,6 +76,67 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	d.status("running...")
 	host.Wait(ctx)
 	return nil, nil
+}
+
+// begin takes what a build holds before it stages anything: the build's
+// lock, a slot of slots and the work directory. It saves the state file
+// with save before it creates anything, and again once it holds the slot,
+// so that reap finds the slot's VMMs (DRV-61). end releases them, the work
+// directory first.
+func begin(req *driver.BuildRequest, buildID string, slots []Slot,
+	save func(state) error) (slot Slot, workDir string, end func(), err error) {
+	self, err := processRecord(os.Getpid(), false)
+	if err != nil {
+		return 0, "", nil, fmt.Errorf("looking up the driver's own process: %w", err)
+	}
+	root, err := tmpRoot(req.TempDir)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	st := state{Run: process{PID: self.pid, Started: self.start, Executable: self.exe},
+		TmpRoot: root}
+	if err := save(st); err != nil {
+		return 0, "", nil, err
+	}
+	unlockBuild, err := driver.HostLock(buildLockName(buildID))
+	if err != nil {
+		return 0, "", nil, err
+	}
+	// The slot comes first so a busy host fails before the image conversion
+	// and rootfs copy, which can take minutes (UX-04).
+	slot, release, err := acquireSlot(slots)
+	if err != nil {
+		unlockBuild()
+		return 0, "", nil, err
+	}
+	st.Slot = &slot
+	if err := save(st); err != nil {
+		release()
+		unlockBuild()
+		return 0, "", nil, err
+	}
+	workDir, err = driver.NewWorkDir(req, "firecracker-"+buildID)
+	if err != nil {
+		release()
+		unlockBuild()
+		return 0, "", nil, err
+	}
+	return slot, workDir, func() {
+		driver.RemoveWorkDir(req, workDir)
+		release()
+		unlockBuild()
+	}, nil
+}
+
+// stateSaver saves the state file stateFile; with none, as in a test, it
+// saves nothing.
+func stateSaver(stateFile string) func(state) error {
+	return func(st state) error {
+		if stateFile == "" {
+			return nil
+		}
+		return drivercmd.SaveState(stateFile, st)
+	}
 }
 
 // buildPreflight is requestPreflight on this host, after the refusal of a

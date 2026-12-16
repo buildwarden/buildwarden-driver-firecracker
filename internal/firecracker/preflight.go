@@ -21,9 +21,8 @@ const firecrackerFix = "install Firecracker v1.17.0 or later from " +
 	"https://github.com/firecracker-microvm/firecracker/releases and put " +
 	"`firecracker` on PATH"
 
-const assetsFix = "build them from the source tree: tools/firecracker-vm/build-kernel.sh, " +
-	"ARCH=x86_64 NO_MODULES=1 tools/relay-vm/build-initramfs.sh and " +
-	"tools/firecracker-vm/build-initramfs.sh"
+const assetsFix = "build them in buildwarden-driver-firecracker with make assets, and " +
+	"put them beside warden-driver-firecracker"
 
 const setupFix = "sudo warden setup --driver firecracker (re-run it after a reboot)"
 
@@ -36,7 +35,7 @@ type assets struct {
 
 // rebuildLauncher is the one-time rebuild of the direct-boot launcher
 // initramfs.
-const rebuildLauncher = "tools/firecracker-vm/build-initramfs.sh"
+const rebuildLauncher = "make assets in buildwarden-driver-firecracker"
 
 // launcherStamp describes the direct-boot launcher initramfs's link-channel
 // stamp, with Path empty when the assets are not found.
