@@ -16,8 +16,10 @@ has its own, live in
   [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow), the
   loop's repository.
 
-This repository is not adopted yet: it has no loop profile (PROFILE-01) until
-its phase starts.
+How work is designed, queued, reviewed and merged here is `LOOP.md` in
+[`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow);
+this repository's profile under it is [`loop-profile.yaml`](loop-profile.yaml).
+Before pushing, run `make lint` and `make test`.
 
 ## Working here
 

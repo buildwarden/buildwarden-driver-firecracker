@@ -1,0 +1,25 @@
+# This repository's loop profile, read by the loop in
+# buildwarden/buildwarden-ai-workflow at this trunk, once its config.yaml names
+# this file. The fast gate runs on a Linux worker; the platform gate vets
+# the files built for the other systems from there.
+version: 1
+trunk: program/componentization
+fast_gate:
+  - [make, lint]
+  - [make, test]
+platform_gate:
+  goos: [linux, darwin, windows]
+  command: [make, lint]
+toolchain_check: [go, version]
+native:
+  # Per host, the paths no host builds or runs: a change confined to them
+  # does not send the host again.
+  unaffected:
+    linux-kvm: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,
+                LICENSE, .gitignore, loop-profile.yaml]
+triggers:
+  # Wide on purpose: the driver's code and image tooling, what decides what
+  # make lint and the build do, and where sessions are recorded.
+  security: [cmd/, internal/, tools/, .github/, .entire/, Makefile,
+             .golangci.yml, go.mod, go.sum, loop-profile.yaml]
+  surface: [cmd/, docs/]
