@@ -1,0 +1,77 @@
+# Installation
+
+The driver runs on an x86_64 Linux host with KVM. It is built from this
+repository with `warden` beside it, both at the kit pin: the version of
+`github.com/buildwarden/buildwarden` that `go.mod` requires.
+
+## Prerequisites
+
+Requires an x86_64 Linux host with KVM (`/dev/kvm`), your user in the `kvm`
+group, and the `firecracker` binary (v1.17.0 or later) on `PATH`:
+
+```sh
+sudo usermod -aG kvm "$USER"     # then log in again
+v=v1.17.0
+curl -fsSLO https://github.com/firecracker-microvm/firecracker/releases/download/$v/firecracker-$v-x86_64.tgz
+curl -fsSLO https://github.com/firecracker-microvm/firecracker/releases/download/$v/firecracker-$v-x86_64.tgz.sha256.txt
+sha256sum -c firecracker-$v-x86_64.tgz.sha256.txt
+tar -xzf firecracker-$v-x86_64.tgz
+sudo install -m 0755 release-$v-x86_64/firecracker-$v-x86_64 /usr/local/bin/firecracker
+
+# Host networking and disk-image tools (Debian/Ubuntu)
+sudo apt install iproute2 nftables iptables qemu-utils genisoimage
+```
+
+Building needs Go (the version `go.mod` names), and the boot assets need
+`curl`, `cpio`, `gzip`, `tar`, `xz`, `sha256sum`, `make`, `gcc`, `flex`,
+`bison`, `bc`, `libelf-dev` and `libssl-dev`.
+
+## First-time setup
+
+```sh
+make build                                        # dist/: the driver, warden, guest binaries
+make assets                                       # dist/: kernel and both initramfs images
+sudo dist/warden setup --driver firecracker       # network slots (each boot)
+dist/warden doctor --driver firecracker
+dist/warden driver list                           # firecracker: beside warden
+```
+
+`dist/warden` finds `dist/warden-driver-firecracker` beside itself and runs
+it, and the driver finds its boot assets and guest binaries beside itself.
+To install them elsewhere, copy the whole of `dist/` together. Under `sudo`
+the same lookup holds, so `sudo dist/warden setup` runs the same driver.
+
+The slots do not survive a reboot; the [driver's guide](driver.md#setup)
+shows a systemd unit that re-creates them at boot. Setup refuses, with the
+fix, when the host's `FORWARD` policy is `ACCEPT` or firewalld is running,
+and while any slot is in use by a build or by VMs a `--keep-vms` build left
+running.
+
+Optionally cache the default disk image before the first build, so that
+build does not pay for the download and conversion:
+
+```sh
+dist/warden image prepare --driver firecracker   # ubuntu:24.04
+```
+
+The relay needs a DNS server that is not on the host itself. A host whose only
+resolver is local (a resolver-less systemd-resolved stub, a local dnsmasq, or
+WSL's `10.255.255.254`) gets an error that says how to fix it: give the host
+an off-host resolver, or name one in `[vm] dns`; see
+[Upstream DNS](driver.md#upstream-dns).
+
+WSL2 is experimental: it needs nested virtualization and a custom WSL kernel
+built with `NF_TABLES_BRIDGE`, which the stock kernel leaves out, and WSL
+loses the slots and its iptables state whenever its VM shuts down, so re-run
+setup after each restart.
+
+## Upgrading
+
+A build refuses a direct-boot launcher initramfs whose link-channel stamp is
+missing or stale, and `warden doctor --driver firecracker` reports it, naming
+the rebuild: `make assets` in this repository. The relay initramfs and the
+kernel need no rebuild for it.
+
+A `warden` that finds no `warden-driver-firecracker` runs the copy of the
+driver linked into it, which is frozen and gets no changes. Put this
+repository's driver beside `warden`, or on `PATH`, to run it instead.
