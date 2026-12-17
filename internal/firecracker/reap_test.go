@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
@@ -43,10 +44,13 @@ func assertGone(t *testing.T, dirs []string) {
 	}
 }
 
-// fakeProcesses is a process table whose processes live until killed.
+// fakeProcesses is a process table whose processes live until killed: a
+// kill fails for a process in killFails, and one in survives outlives it.
 type fakeProcesses struct {
-	live   map[int]process
-	failOn map[int]bool
+	live      map[int]process
+	failOn    map[int]bool
+	killFails map[int]bool
+	survives  map[int]bool
 }
 
 func (f *fakeProcesses) table() processes {
@@ -59,7 +63,12 @@ func (f *fakeProcesses) table() processes {
 			return ok && l == p, nil
 		},
 		kill: func(pid int) error {
-			delete(f.live, pid)
+			if f.killFails[pid] {
+				return errors.New("operation not permitted")
+			}
+			if !f.survives[pid] {
+				delete(f.live, pid)
+			}
 			return nil
 		},
 	}
@@ -98,6 +107,46 @@ func TestReapFake(t *testing.T) {
 	}
 	if _, err := os.Stat(dirs[0]); err != nil {
 		t.Error("reap removed the work directory of a build it could not stop")
+	}
+}
+
+// TestReapProcessLeft pins decision 8: a run process reap cannot kill, or
+// that is not gone reapWait after its kill, is exit 1 with a fix, and the
+// build's work directories stay (DRV-24: exit 0 means nothing is left).
+func TestReapProcessLeft(t *testing.T) {
+	isolateCache(t)
+	wait := reapWait
+	reapWait = 100 * time.Millisecond
+	t.Cleanup(func() { reapWait = wait })
+	run := process{PID: 4242, Started: 99, Executable: "/usr/local/bin/warden-driver-firecracker"}
+	for _, c := range []struct {
+		name string
+		ps   *fakeProcesses
+		msg  string
+	}{
+		{"kill fails", &fakeProcesses{killFails: map[int]bool{4242: true}},
+			"killing process 4242 (" + run.Executable + "): operation not permitted"},
+		{"outlives the wait", &fakeProcesses{survives: map[int]bool{4242: true}},
+			"process 4242 (" + run.Executable + ") was killed and is not gone after " +
+				reapWait.String()},
+	} {
+		c.ps.live = map[int]process{4242: run}
+		stateFile, dirs := deadBuild(t, run, nil)
+		var w bytes.Buffer
+		n, err := reapBuild(c.ps.table(), &w, reapID, stateFile)
+		var fe *driver.FixableError
+		if !errors.As(err, &fe) || fe.Msg != c.msg || fe.Fix == "" || n != 0 {
+			t.Errorf("%s: reap = %d, %v; want 0 and the fixable error %q", c.name, n,
+				err, c.msg)
+		}
+		for _, d := range dirs {
+			if _, err := os.Stat(d); err != nil {
+				t.Errorf("%s: reap removed %s with the run process left", c.name, d)
+			}
+		}
+		if w.Len() != 0 {
+			t.Errorf("%s: reap printed:\n%s", c.name, w.String())
+		}
 	}
 }
 

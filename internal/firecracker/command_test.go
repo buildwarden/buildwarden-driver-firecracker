@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -49,6 +50,70 @@ func TestDescribe(t *testing.T) {
 	}
 	if len(d.Keys) != 0 || len(d.Ext) != 0 {
 		t.Errorf("keys = %+v, ext = %+v; want none", d.Keys, d.Ext)
+	}
+}
+
+// TestDriverOf pins decision 6: run and its probe read every field of the
+// start message the driver uses, start.vm's cpus, memory, build link and
+// resolvers included, and start.verbose; a build link or resolver that is
+// not one is an invalid request, refused before any work.
+func TestDriverOf(t *testing.T) {
+	start := &driver.Start{Image: "/i/disk.img", BaseImage: "ubuntu:24.04",
+		GuestOS: "linux", BuildScript: "/s/build.sh", ContextDir: "/c", TempDir: "/t",
+		Keep: true, Verbose: true, VM: &driver.StartVM{CPUs: 8, MemoryMB: 4096,
+			BuildLink: "10.9.0.4/30", BuildLinkSource: "--build-link",
+			DNS: []string{"10.20.0.53", "10.20.0.54"}}}
+	d, req, err := driverOf(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := buildlink.Parse("10.9.0.4/30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Verbose {
+		t.Error("start.verbose did not reach the driver")
+	}
+	if req.Image != "/i/disk.img" || req.BaseImage != "ubuntu:24.04" ||
+		req.GuestOS != "linux" || req.BuildScript != "/s/build.sh" ||
+		req.ContextDir != "/c" || req.TempDir != "/t" || !req.KeepVMs ||
+		req.CPUs != 8 || req.MemoryMB != 4096 || req.BuildLink != link ||
+		len(req.DNS) != 2 || req.DNS[0].String() != "10.20.0.53" ||
+		req.DNS[1].String() != "10.20.0.54" {
+		t.Errorf("request = %+v", req)
+	}
+	if d, req, err := driverOf(&driver.Start{Image: "/i/disk.img"}); err != nil ||
+		d.Verbose || req.KeepVMs || req.CPUs != 0 || req.MemoryMB != 0 ||
+		!req.BuildLink.IsZero() || len(req.DNS) != 0 {
+		t.Errorf("a start with no vm = %+v, %+v, %v", d, req, err)
+	}
+
+	vm, err := vmSettings(start.VM)
+	if err != nil || vm.linkSource != "--build-link" {
+		t.Errorf("vmSettings = %+v, %v; want the link's source kept", vm, err)
+	}
+	for _, vm := range []*driver.StartVM{nil, {DNS: []string{}}} {
+		got, err := vmSettings(vm)
+		if err != nil || !got.link.IsZero() || got.linkSource != "default" ||
+			len(got.dns) != 0 {
+			t.Errorf("vmSettings(%+v) = %+v, %v", vm, got, err)
+		}
+	}
+
+	ctx := context.Background()
+	for _, bad := range []*driver.StartVM{{BuildLink: "10.9.0.4/24"},
+		{DNS: []string{"10.20.0.53", "not-an-address"}}} {
+		start := &driver.Start{VM: bad}
+		for name, err := range map[string]error{
+			"vmSettings": func() error { _, err := vmSettings(bad); return err }(),
+			"preflight":  preflightCommand(ctx, start),
+			"run":        func() error { _, err := runCommand(ctx, start, nil); return err }(),
+		} {
+			var e *drivercmd.Error
+			if !errors.As(err, &e) || e.Code != drivercmd.CodeInvalidRequest {
+				t.Errorf("%s of %+v = %v, want an invalid request", name, bad, err)
+			}
+		}
 	}
 }
 

@@ -51,23 +51,32 @@ func Command() *drivercmd.Driver {
 
 // preflightCommand is the probe of run (Driver.Preflight).
 func preflightCommand(_ context.Context, start *driver.Start) error {
-	req, err := requestOf(start)
+	d, req, err := driverOf(start)
 	if err != nil {
 		return err
 	}
-	return New().Preflight(req)
+	return d.Preflight(req)
 }
 
-// runCommand is the build (Driver.Run), with start.verbose showing both VMs'
-// serial consoles.
+// runCommand is the build (Driver.Run).
 func runCommand(ctx context.Context, start *driver.Start, host driver.Host) ([]string, error) {
-	req, err := requestOf(start)
+	d, req, err := driverOf(start)
 	if err != nil {
 		return nil, err
 	}
+	return d.Run(ctx, req, start, host)
+}
+
+// driverOf is the driver and the request of a start message: start.verbose
+// shows both VMs' serial consoles, and the request is requestOf's.
+func driverOf(start *driver.Start) (*Driver, *driver.BuildRequest, error) {
+	req, err := requestOf(start)
+	if err != nil {
+		return nil, nil, err
+	}
 	d := New()
 	d.Verbose = start.Verbose
-	return d.Run(ctx, req, start, host)
+	return d, req, nil
 }
 
 // requestOf is what the driver's code reads of a start message: the image
