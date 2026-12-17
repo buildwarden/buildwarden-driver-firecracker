@@ -72,7 +72,8 @@ How `linux-kvm` validates, from this repository at the pushed head, after
    (the linked copy) on the same host: they differ only by the binary's own
    changes (the driver list's line, doctor's final `ok`, the kit's error
    prefix, clean's reaping of dead builds, the fix texts naming `make
-   assets`, and the bug URL).
+   assets`, the bug URL, and `image list` printing firecracker's line
+   before the linked drivers' while any of them has a cached image).
 
 ## Working here
 
