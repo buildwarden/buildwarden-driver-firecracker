@@ -3,7 +3,7 @@ module github.com/buildwarden/buildwarden-driver-firecracker
 go 1.26.3
 
 require (
-	github.com/buildwarden/buildwarden v0.7.0-dev.6
+	github.com/buildwarden/buildwarden v0.7.0-dev.6.0.20261217222548-3f4b578ec7ca
 	golang.org/x/sys v0.47.0
 )
 
