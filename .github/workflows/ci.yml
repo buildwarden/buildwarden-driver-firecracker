@@ -1,45 +1,97 @@
 name: ci
 
-# The repository's CI. ci-ok is the one check its rulesets require: it passes
-# only when every job it needs passed or was skipped. Until the repository has
-# a go.mod (its phase has not started), the go job passes without building.
+# ci-ok is the one check this repository's rulesets require: it passes when
+# every other job succeeded or was skipped.
+#
+# Hardening: a read-only token and no secret; no pull_request_target; every
+# checkout without persisted credentials; every action pinned by full commit
+# SHA, its version in a comment; a timeout on every job; one run per pull
+# request.
+#
+# The driver contract's lifecycle tier, and buildwarden's firecracker tier-2
+# checklist, need a KVM host: they run in native validation on linux-kvm
+# (AGENTS.md, Tests).
+
 on:
-  push:
-    branches: [main, 'program/**']
   pull_request:
+    branches: [main, 'program/**']
+  push:
     branches: [main, 'program/**']
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  go:
-    runs-on: ubuntu-latest
+  # make lint for Linux, macOS and Windows: the other systems' files are
+  # vetted and linted from Linux, as the loop's platform gate does.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: mod
-        run: |
-          if [ -f go.mod ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "no go.mod yet: nothing to vet or test"
-          fi
-      - if: steps.mod.outputs.present == 'true'
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod # golangci-lint reads this toolchain's export data
+      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+      - run: make lint
+      - run: make lint
+        env:
+          GOOS: darwin
+      - run: make lint
+        env:
+          GOOS: windows
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - if: steps.mod.outputs.present == 'true'
-        run: go vet ./...
-      - if: steps.mod.outputs.present == 'true'
-        run: go test ./...
+      - run: make test
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: dist/warden-driver-firecracker describe
+
+  # The suite's static tier, at the kit pin, against the driver binary
+  # make build wrote (TEST-05).
+  conformance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
 
   ci-ok:
-    needs: [go]
+    needs: [lint, test, build, conformance]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}

@@ -12,6 +12,9 @@ platform_gate:
   command: [make, lint]
 toolchain_check: [go, version]
 native:
+  # At a machine's install: the driver's one host requirement it can check.
+  check:
+    linux-kvm: [[firecracker, --version]]
   # Per host, the paths no host builds or runs: a change confined to them
   # does not send the host again.
   unaffected:

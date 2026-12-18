@@ -12,9 +12,37 @@ the order of the phases:
 - The seam specifications and their conformance suites:
   [`buildwarden/buildwarden-specs`](https://github.com/buildwarden/buildwarden-specs)
 
-The repository is empty until its phase of the program starts. Work lands on
-the program trunk, `program/componentization`, by merged pull requests only, and
-reaches `main` in the program's landing merge.
+## What it holds
+
+- `cmd/warden-driver-firecracker`: the driver, a binary `warden` runs
+  through the driver contract, built on the kit;
+- `internal/firecracker`: its code, with its tests;
+- `tools/firecracker-vm`: the scripts that build its guest kernel and its
+  direct-boot initramfs;
+- `docs/`: the [driver's guide](docs/driver.md) and its
+  [installation](docs/installation.md).
+
+`go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
+pin. `warden`, the Go relay, `warden-io` and the contract's conformance
+suite are built from that pin too, never from a checkout.
+
+## Building
+
+On an x86_64 Linux host with KVM and Go:
+
+```sh
+make build    # dist/: warden-driver-firecracker, warden, the guest binaries
+make assets   # dist/: the guest kernel and both initramfs images
+make test
+make lint
+make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
+```
+
+`dist/warden` then runs `dist/warden-driver-firecracker` for `--driver
+firecracker`; see [Installation](docs/installation.md).
+
+Work lands on the program trunk, `program/componentization`, by merged pull
+requests only, and reaches `main` in the program's landing merge.
 
 ## License
 
