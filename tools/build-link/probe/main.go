@@ -31,6 +31,17 @@ import (
 
 const timeout = 3 * time.Second
 
+// Waits for an answer over HTTP: answerWait for what may answer at once,
+// relayWait for a request the relay carries upstream. The relay's dial has
+// no timeout of its own, so a target behind a firewall that drops (the
+// slot rules drop the relay's packets to the host and the other slots) is
+// answered 502 only when the relay VM's kernel gives up the connect, after
+// its SYN retries: about 127 s at Linux's default of six.
+const (
+	answerWait = 20 * time.Second
+	relayWait  = 4 * time.Minute
+)
+
 func main() {
 	var res report.Result
 	spec, err := readSpec(os.Args[1:])
@@ -116,9 +127,10 @@ func probe(t report.Target) report.Obs {
 	case report.KindTCP:
 		return dialOnly(t.Addr)
 	case report.KindHTTP:
-		return httpVia(t.Addr, t.Addr, "http://"+t.Addr+"/")
+		return httpVia(t.Addr, t.Addr, "http://"+t.Addr+"/", answerWait)
 	case report.KindViaRelay:
-		return httpVia(net.JoinHostPort(gateway(), "80"), t.Host, "http://"+t.Host+"/")
+		return httpVia(net.JoinHostPort(gateway(), "80"), t.Host, "http://"+t.Host+"/",
+			relayWait)
 	case report.KindTLS:
 		return tlsChain(t.Addr)
 	case report.KindDNSUDP, report.KindDNSTCP:
@@ -152,13 +164,13 @@ func dialOnly(addr string) report.Obs {
 }
 
 // httpVia sends GET url with its Host header host over a connection to
-// dial, and keeps the status.
-func httpVia(dial, host, url string) report.Obs {
+// dial, and keeps the status it gets within wait.
+func httpVia(dial, host, url string, wait time.Duration) report.Obs {
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn,
 		error) {
 		return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", dial)
 	}}
-	c := &http.Client{Transport: tr, Timeout: 20 * time.Second}
+	c := &http.Client{Transport: tr, Timeout: wait}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return obs(false, err)

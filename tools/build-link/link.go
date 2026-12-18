@@ -223,6 +223,7 @@ func (p *prog) caseLink(way string) {
 	v4, _ := hostAddrs()
 	spec.Sweep = append(v4, slotAddr(0, 2), slotAddr(1, 2))
 	b := p.build("link-"+way, way, spec)
+	held := h.running()
 	h.stop()
 	b.ledger, b.ledgerOK = p.inspect("inspect-link-"+way, b.dir)
 	if b.code != 0 || !b.hasResult {
@@ -248,6 +249,10 @@ func (p *prog) caseLink(way string) {
 	ok, why = judgeAll(link, b)
 	if sok, swhy := judgeSweep(b.result); !sok {
 		ok, why = false, joinWhy(why, swhy)
+	}
+	if !held {
+		ok, why = false, joinWhy(why, "the build on the other slot ended before "+
+			"this one did (its log is the evidence)")
 	}
 	p.result("2", way+": nothing else answers, with a build on another slot", ok, why)
 }

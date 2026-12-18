@@ -59,6 +59,7 @@ type prog struct {
 	out, warden, probe string
 	user, home         string
 	uid, gid, slots    int
+	groups             []uint32 // the user's groups, kvm among them
 	seq                int
 	summary            io.Writer
 	failed, notRun     bool

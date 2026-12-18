@@ -138,11 +138,18 @@ func readResult(out string) (report.Result, bool) {
 }
 
 // holder is a direct-boot build that holds a slot until stopped: the
-// "another build running" of case 2.
+// "another build running" of case 2. Its process is warden itself, run as
+// the user, so that stop's signal reaches warden: runuser, which runs the
+// other builds, passes no SIGINT on, and warden would outlive the case.
 type holder struct {
-	c   *exec.Cmd
-	log *os.File
+	c    *exec.Cmd
+	log  *os.File
+	done chan struct{}
 }
+
+// holderStop is how long stop waits for the holder to end after SIGINT,
+// and then after SIGKILL for its VMMs to be gone.
+const holderStop = 2 * time.Minute
 
 // startHolder starts the holder and waits until its VMs run.
 func (p *prog) startHolder(name string) (*holder, error) {
@@ -157,36 +164,68 @@ func (p *prog) startHolder(name string) (*holder, error) {
 		return nil, err
 	}
 	args := p.buildArgs(dir, wayDirect, nil)
-	c := exec.Command("runuser", append([]string{"-u", p.user, "--", "env", "-i",
-		"HOME=" + p.home, "USER=" + p.user, "LOGNAME=" + p.user,
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, args...)...)
+	c := exec.Command(args[0], args[1:]...)
+	c.Dir, c.Env = p.out, p.userEnv()
 	c.Stdout, c.Stderr = log, log
+	// Its own process group, so that a holder that ignores SIGINT is killed
+	// with its driver.
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: &syscall.Credential{
+		Uid: uint32(p.uid), Gid: uint32(p.gid), Groups: p.groups}}
+	fmt.Fprintf(log, "$ %s (as %s)\n", strings.Join(args, " "), p.user)
 	if err := c.Start(); err != nil {
 		log.Close()
 		return nil, err
 	}
-	h := &holder{c: c, log: log}
+	h := &holder{c: c, log: log, done: make(chan struct{})}
+	go func() { _ = c.Wait(); close(h.done) }()
 	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); {
 		if vmms() >= 2 {
 			return h, nil
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-h.done:
+			h.stop()
+			return nil, fmt.Errorf("the second build exited before its VMs ran " +
+				"(its log is the evidence)")
+		case <-time.After(time.Second):
+		}
 	}
 	h.stop()
 	return nil, fmt.Errorf("the second build's VMs did not start within 3 minutes " +
 		"(its log is the evidence)")
 }
 
-// stop ends the holder as Ctrl-C would and waits for it.
+// running is whether the holder's build is still running.
+func (h *holder) running() bool {
+	select {
+	case <-h.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// stop ends the holder as Ctrl-C would, SIGINT to warden, and waits for it
+// to exit; past holderStop it kills warden's process group and waits for
+// the VMMs to be gone, as the driver ends them once warden is gone. What it
+// saw ends the holder's log.
 func (h *holder) stop() {
 	_ = h.c.Process.Signal(syscall.SIGINT)
-	done := make(chan struct{})
-	go func() { _ = h.c.Wait(); close(done) }()
 	select {
-	case <-done:
-	case <-time.After(2 * time.Minute):
-		_ = h.c.Process.Kill()
-		<-done
+	case <-h.done:
+		fmt.Fprintf(h.log, "build-link: stopped with SIGINT: %v\n", h.c.ProcessState)
+	case <-time.After(holderStop):
+		_ = syscall.Kill(-h.c.Process.Pid, syscall.SIGKILL)
+		<-h.done
+		left := 0
+		for deadline := time.Now().Add(holderStop); time.Now().Before(deadline); {
+			if left = vmms(); left == 0 {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		fmt.Fprintf(h.log, "build-link: not ended %s after SIGINT, so killed; %d "+
+			"VMM(s) left after\n", holderStop, left)
 	}
 	h.log.Close()
 }

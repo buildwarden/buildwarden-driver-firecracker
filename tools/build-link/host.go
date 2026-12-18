@@ -23,7 +23,27 @@ func (p *prog) lookupUser() error {
 	if p.uid, err = strconv.Atoi(u.Uid); err == nil {
 		p.gid, err = strconv.Atoi(u.Gid)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	ids, err := u.GroupIds()
+	if err != nil {
+		return fmt.Errorf("the groups of %s: %w", p.user, err)
+	}
+	for _, id := range ids {
+		g, err := strconv.ParseUint(id, 10, 32)
+		if err != nil {
+			return fmt.Errorf("group %q of %s: %w", id, p.user, err)
+		}
+		p.groups = append(p.groups, uint32(g))
+	}
+	return nil
+}
+
+// userEnv is the whole environment of what runs as the build user.
+func (p *prog) userEnv() []string {
+	return []string{"HOME=" + p.home, "USER=" + p.user, "LOGNAME=" + p.user,
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 }
 
 // countSlots counts the slots from 0 up to the first missing one.
@@ -72,10 +92,8 @@ func (p *prog) cmd(name string, asUser bool, args ...string) (int, string) {
 	p.seq++
 	var c *exec.Cmd
 	if asUser {
-		env := []string{"HOME=" + p.home, "USER=" + p.user, "LOGNAME=" + p.user,
-			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 		c = exec.Command("runuser", append(append([]string{"-u", p.user, "--", "env",
-			"-i"}, env...), args...)...)
+			"-i"}, p.userEnv()...), args...)...)
 	} else {
 		c = exec.Command(args[0], args[1:]...)
 		c.Env = append(os.Environ(), "SUDO_USER="+p.user)
