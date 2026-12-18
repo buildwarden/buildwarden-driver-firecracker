@@ -1,0 +1,6 @@
+-N WARDEN-FC-IN
+-A WARDEN-FC-IN -i wfc0b -j DROP
+-A WARDEN-FC-IN -s 100.64.88.2/32 -i wfc0u -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A WARDEN-FC-IN -i wfc1b -j DROP
+-A WARDEN-FC-IN -s 100.64.88.6/32 -i wfc1u -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A WARDEN-FC-IN -i wfc+ -j DROP

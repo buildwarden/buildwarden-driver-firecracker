@@ -16,9 +16,6 @@ import (
 // Host posture: the firewall states setup cannot make safe by itself (a11),
 // and the upstream resolvers the relay is given in its claim (upstream_dns).
 
-const firewalldFix = "put the upstream TAPs in firewalld's trusted zone: " +
-	"firewall-cmd --permanent --zone=trusted --add-interface=wfc+u && firewall-cmd --reload"
-
 const forwardPolicyFix = "set the filter FORWARD policy to DROP and keep it across reboots: " +
 	"iptables -P FORWARD DROP && ip6tables -P FORWARD DROP"
 

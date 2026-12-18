@@ -119,14 +119,10 @@ func TestDriverOf(t *testing.T) {
 
 // doctorHost is a host doctor finds ready but for its boot assets.
 func doctorHost() *fakeHost {
-	h := newFakeHost().withSlots(1, 1000)
+	h := newFakeHost().withSoundSlots(1, 1000)
 	h.files["/dev/kvm"] = ""
 	h.outputs["firecracker --version"] = "Firecracker v1.17.0\n"
 	h.files[resolvers.ResolvConf] = "nameserver 8.8.8.8\n"
-	h.fail["systemctl is-active -q firewalld"] = true
-	for key, v := range sysctlWants([]Slot{0}) {
-		h.files["/proc/sys/"+key] = v + "\n"
-	}
 	return h
 }
 

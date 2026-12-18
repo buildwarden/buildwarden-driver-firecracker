@@ -131,22 +131,18 @@ func TestOwnedSlots(t *testing.T) {
 
 func TestDoctorReport(t *testing.T) {
 	supportedHost(t)
-	h := newFakeHost().withSlots(1, 1000)
+	h := newFakeHost().withSoundSlots(1, 1000)
 	h.files["/dev/kvm"] = ""
 	h.outputs["firecracker --version"] = "Firecracker v1.17.0\n"
 	h.files[resolvers.ResolvConf] = "nameserver 8.8.8.8\n"
-	h.fail["systemctl is-active -q firewalld"] = true
 	h.noRefl = true
-	for key, v := range sysctlWants([]Slot{0}) {
-		h.files["/proc/sys/"+key] = v + "\n"
-	}
 	var out bytes.Buffer
 	doctor(h, &out, func(net.IP) bool { return false }, buildlink.Default(), nil)
 	s := out.String()
 	for _, want := range []string{
-		"ok    /dev/kvm", "ok    firecracker", "ok    slot sysctls",
+		"ok    /dev/kvm", "ok    firecracker", "ok    build link: slot sysctls",
 		"ok    network slots owned by this user: 1 (wfc0 to wfc0)",
-		"skip  rules and FORWARD policy", "warn  reflink", "ok    upstream DNS for the " +
+		"skip  build link: slot rules (reading them needs root", "warn  reflink", "ok    upstream DNS for the " +
 			"relay (from /etc/resolv.conf): 8.8.8.8",
 	} {
 		if !strings.Contains(s, want) {
@@ -163,25 +159,9 @@ func TestDoctorReport(t *testing.T) {
 	h.files["/proc/sys/net/ipv4/ip_forward"] = "0\n"
 	out.Reset()
 	if !doctor(h, &out, func(net.IP) bool { return false }, buildlink.Default(), nil) ||
-		!strings.Contains(out.String(), "FAIL  slot sysctls") {
+		!strings.Contains(out.String(), "FAIL  build link: slot sysctls\n      slot 0: "+
+			"net.ipv4.ip_forward is 0, setup sets 1\n") {
 		t.Fatalf("ip_forward=0 not reported:\n%s", out.String())
-	}
-}
-
-func TestCheckRules(t *testing.T) {
-	h := newFakeHost()
-	for _, j := range ruleJumps {
-		h.outputs[strings.Join(j.cmd("-t", j.table, "-S", j.hook), " ")] =
-			"-P " + j.hook + " DROP\n-A " + j.hook + " -j " + j.chain + "\n-A " +
-				j.hook + " -j OTHER\n"
-	}
-	if err := checkRules(h); err != nil {
-		t.Fatal(err)
-	}
-	h.outputs["iptables -w -t filter -S OUTPUT"] = "-P OUTPUT ACCEPT\n-A OUTPUT -j " +
-		"DOCKER\n-A OUTPUT -j WARDEN-FC-OUT\n"
-	if err := checkRules(h); err == nil || !strings.Contains(err.Error(), "WARDEN-FC-OUT") {
-		t.Fatalf("a jump that is not first passed: %v", err)
 	}
 }
 

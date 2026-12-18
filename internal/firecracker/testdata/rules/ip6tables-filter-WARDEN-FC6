@@ -1,0 +1,3 @@
+-N WARDEN-FC6
+-A WARDEN-FC6 -i wfc+ -j DROP
+-A WARDEN-FC6 -o wfc+ -j DROP

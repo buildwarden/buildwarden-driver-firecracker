@@ -2,6 +2,7 @@ package firecracker
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -103,6 +104,19 @@ type setupParams struct {
 	// addrOK holds the slots whose upstream TAP already has exactly its host
 	// address, which setup leaves alone rather than flush and re-add.
 	addrOK map[Slot]bool
+	// repair holds what setup found wrong on a slot that exists, which it
+	// makes right (slotRepairs).
+	repair map[Slot]slotRepair
+}
+
+// slotRepair is what setup changes on a slot it finds, beyond making what is
+// missing, so the slot is exactly as the build link's parts state.
+type slotRepair struct {
+	// remake are the slot's interfaces to delete and make again: a bridge
+	// that is not one, a TAP another user owns or that is not a TAP.
+	remake []string
+	// strays are the bridge's ports that are not the slot's.
+	strays []string
 }
 
 // flushSteps remove every WARDEN-FC chain, the jumps into them and the bridge
@@ -196,12 +210,20 @@ func setupSteps(p setupParams) []step {
 func slotSteps(s Slot, p setupParams, uid string) []step {
 	b, r, g, u := s.Bridge(), s.RelayTap(), s.GuestTap(), s.UpstreamTap()
 	host, relay := s.HostAddr(), s.RelayAddr()
-	out := []step{
-		{args: []string{"ip", "link", "add", b, "type", "bridge"},
-			probe: []string{"ip", "link", "show", b}},
-		sysctl("net.ipv6.conf." + b + ".disable_ipv6=1"),
+	fix := p.repair[s]
+	var out []step
+	remake := func(l string) {
+		if slices.Contains(fix.remake, l) {
+			out = append(out, cmd("ip", "link", "del", l))
+		}
 	}
+	remake(b)
+	out = append(out,
+		step{args: []string{"ip", "link", "add", b, "type", "bridge"},
+			probe: []string{"ip", "link", "show", b}},
+		sysctl("net.ipv6.conf."+b+".disable_ipv6=1"))
 	for _, tap := range []string{r, g, u} {
+		remake(tap)
 		out = append(out,
 			step{args: []string{"ip", "tuntap", "add", "dev", tap, "mode", "tap",
 				"user", p.user},
@@ -211,6 +233,15 @@ func slotSteps(s Slot, p setupParams, uid string) []step {
 	out = append(out,
 		cmd("ip", "link", "set", r, "master", b),
 		cmd("ip", "link", "set", g, "master", b))
+	for _, l := range fix.strays {
+		out = append(out, cmd("ip", "link", "set", l, "nomaster"))
+	}
+	// Only the upstream TAP holds an address, and it is no bridge's port.
+	out = append(out,
+		cmd("ip", "addr", "flush", "dev", b),
+		cmd("ip", "addr", "flush", "dev", r),
+		cmd("ip", "addr", "flush", "dev", g),
+		cmd("ip", "link", "set", u, "nomaster"))
 	if !p.addrOK[s] {
 		out = append(out,
 			cmd("ip", "addr", "flush", "dev", u),

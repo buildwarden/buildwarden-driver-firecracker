@@ -18,6 +18,8 @@ type host interface {
 	// output runs a command and returns its stdout.
 	output(args []string) (string, error)
 	readFile(path string) ([]byte, error)
+	// readDir returns the names in a directory.
+	readDir(path string) ([]string, error)
 	readlink(path string) (string, error)
 	exists(path string) bool
 	// reflink reports whether a file in dir can be copied as a reflink.
@@ -87,17 +89,15 @@ const kvmFix = "enable KVM: load kvm_intel or kvm_amd (under WSL2, set " +
 var requiredTools = []string{"ip", "nft", "iptables", "ip6tables", "sysctl"}
 
 // checkPosture refuses the host firewall states setup cannot make safe
-// (a11): a running firewalld, an ACCEPT FORWARD policy, or an nftables
-// forward chain that would drop the relays' traffic. Each names its fix.
+// (a11): an ACCEPT FORWARD policy, or an nftables forward chain that would
+// drop the relays' traffic. Each names its fix. firewalld is a part of the
+// build link (checkFirewalld), not of this posture.
 func checkPosture(h host) error {
 	for _, t := range requiredTools {
 		if err := h.lookPath(t); err != nil {
 			return driver.Fixable("install it (iproute2, nftables, iptables, procps)",
 				"%s is missing", t)
 		}
-	}
-	if h.run([]string{"systemctl", "is-active", "-q", "firewalld"}) == nil {
-		return driver.Fixable(firewalldFix, "firewalld is running")
 	}
 	fwd, err := h.output(ipt("-S", "FORWARD"))
 	if err != nil {
@@ -171,6 +171,9 @@ func setup(h host, out io.Writer, opts SetupOptions) error {
 	if err := checkPosture(h); err != nil {
 		return err
 	}
+	if err := checkSetupFirewalld(h, n); err != nil {
+		return err
+	}
 	up, mtu, err := uplinkParams(h)
 	if err != nil {
 		return err
@@ -182,7 +185,7 @@ func setup(h host, out io.Writer, opts SetupOptions) error {
 	defer release()
 	created, verified, err := runSteps(h, setupSteps(setupParams{
 		slots: n, user: o.name, uid: o.uid, uplink: up, uplinkMTU: mtu,
-		addrOK: upstreamAddrsOK(h, n),
+		addrOK: upstreamAddrsOK(h, n), repair: slotRepairs(h, n, o.uid),
 	}))
 	if err != nil {
 		return err

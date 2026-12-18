@@ -3,6 +3,7 @@ package firecracker
 import (
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,7 +17,8 @@ type fakeHost struct {
 	outputs map[string]string // a command line's stdout
 	files   map[string]string
 	links   map[string]string
-	missing map[string]bool // tools not on PATH
+	dirs    map[string][]string // a directory's names
+	missing map[string]bool     // tools not on PATH
 	env     map[string]string
 	uid     int
 	inKVM   bool
@@ -36,7 +38,7 @@ type fakeHost struct {
 func newFakeHost() *fakeHost {
 	return &fakeHost{
 		fail: map[string]bool{}, outputs: map[string]string{}, files: map[string]string{},
-		links: map[string]string{}, missing: map[string]bool{}, env: map[string]string{},
+		links: map[string]string{}, dirs: map[string][]string{}, missing: map[string]bool{}, env: map[string]string{},
 		heldLocks: map[string]bool{}, uid: 1000, inKVM: true,
 	}
 }
@@ -45,6 +47,10 @@ func (f *fakeHost) run(args []string) error {
 	line := strings.Join(args, " ")
 	if f.onRun != nil {
 		f.onRun(line)
+	}
+	// An interface deleted is no longer shown.
+	if name, ok := strings.CutPrefix(line, "ip link del "); ok {
+		f.fail["ip link show "+name] = true
 	}
 	f.ran = append(f.ran, line)
 	if f.fail[line] {
@@ -57,7 +63,7 @@ func (f *fakeHost) output(args []string) (string, error) {
 	line := strings.Join(args, " ")
 	f.ran = append(f.ran, line)
 	if f.fail[line] {
-		return "", errors.New("exit status 1")
+		return f.outputs[line], errors.New("exit status 1")
 	}
 	return f.outputs[line], nil
 }
@@ -65,6 +71,13 @@ func (f *fakeHost) output(args []string) (string, error) {
 func (f *fakeHost) readFile(path string) ([]byte, error) {
 	if s, ok := f.files[path]; ok {
 		return []byte(s), nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func (f *fakeHost) readDir(path string) ([]string, error) {
+	if names, ok := f.dirs[path]; ok {
+		return names, nil
 	}
 	return nil, os.ErrNotExist
 }
@@ -172,6 +185,35 @@ func (f *fakeHost) withSlots(n, uid int) *fakeHost {
 			f.files["/sys/class/net/"+tap+"/owner"] = strconv.Itoa(uid) + "\n"
 		}
 	}
+	return f
+}
+
+// withSoundSlots gives the fake n slots owned by uid whose every part a
+// user can see is sound, with firewalld not running: as setup makes them.
+func (f *fakeHost) withSoundSlots(n, uid int) *fakeHost {
+	f.withSlots(n, uid)
+	var addrs []string
+	for i := 0; i < n; i++ {
+		s := Slot(i)
+		w := wantOf(s)
+		f.files[netDir+s.Bridge()] = ""
+		f.files[netDir+s.Bridge()+"/bridge"] = ""
+		f.dirs[netDir+s.Bridge()+"/brif"] = slices.Clone(w.ports)
+		for _, tap := range []string{s.RelayTap(), s.GuestTap(), s.UpstreamTap()} {
+			f.files[netDir+tap+"/carrier"] = "0\n"
+		}
+		for _, kv := range w.sysctls {
+			f.files["/proc/sys/"+strings.ReplaceAll(kv.key, ".", "/")] = kv.value + "\n"
+		}
+		addrs = append(addrs, strconv.Itoa(10+i)+": "+s.UpstreamTap()+"    inet "+w.addr+
+			" scope global "+s.UpstreamTap()+"\\       valid_lft forever preferred_lft forever")
+	}
+	for _, kv := range hostSysctls() {
+		f.files["/proc/sys/"+strings.ReplaceAll(kv.key, ".", "/")] = kv.value + "\n"
+	}
+	f.outputs["ip -o addr show"] = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft " +
+		"forever preferred_lft forever\n" + strings.Join(addrs, "\n") + "\n"
+	f.fail["systemctl is-active -q firewalld"] = true
 	return f
 }
 
