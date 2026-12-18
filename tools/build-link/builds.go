@@ -1,0 +1,192 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/buildwarden/buildwarden-driver-firecracker/tools/build-link/report"
+)
+
+// The two ways a build boots, each a configuration whose class the guide
+// states.
+const (
+	wayDisk   = "disk"
+	wayDirect = "direct"
+)
+
+// dockerfile is the disk-image build: Ubuntu 24.04 running the probe.
+const dockerfile = `FROM ubuntu:24.04
+COPY build-link-probe /usr/local/bin/build-link-probe
+COPY spec.json /spec.json
+RUN chmod 0755 /usr/local/bin/build-link-probe && /usr/local/bin/build-link-probe /spec.json
+`
+
+// directScript is the direct-boot build: the launcher's busybox fetches the
+// probe and its spec from the context and runs it.
+const directScript = `#!/bin/sh
+set -e
+warden-io fetch build-link-probe -o /tmp/build-link-probe
+warden-io fetch spec.json -o /tmp/spec.json
+chmod 0755 /tmp/build-link-probe
+/tmp/build-link-probe /tmp/spec.json
+`
+
+// built is one build's outcome.
+type built struct {
+	code      int
+	output    string
+	dir, tmp  string // the build's output directory and its tmpdir
+	result    report.Result
+	hasResult bool
+	// ledger is warden inspect --json's output, ledgerOK whether it verified.
+	ledger   string
+	ledgerOK bool
+}
+
+// buildCtx writes a build's context under dir: the probe, its spec, and the
+// Dockerfile or build.sh of way (script replaces build.sh's text).
+func (p *prog) buildCtx(dir, way, script string, spec report.Spec) error {
+	ctx := filepath.Join(dir, "ctx")
+	if err := os.MkdirAll(filepath.Join(dir, "tmp"), 0o755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(ctx, 0o755); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(p.probe)
+	if err != nil {
+		return err
+	}
+	spec2, _ := json.Marshal(spec)
+	files := map[string]string{"build-link-probe": string(b), "spec.json": string(spec2)}
+	switch {
+	case way == wayDisk:
+		files["Dockerfile"] = dockerfile
+	case script != "":
+		files["build.sh"] = script
+	default:
+		files["build.sh"] = directScript
+	}
+	for name, content := range files {
+		err := os.WriteFile(filepath.Join(ctx, name), []byte(content), 0o755)
+		if err != nil {
+			return err
+		}
+	}
+	return chownTree(dir, p.uid, p.gid)
+}
+
+func chownTree(dir string, uid, gid int) error {
+	return filepath.Walk(dir, func(path string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(path, uid, gid)
+	})
+}
+
+// buildArgs is the warden build command of a build under dir.
+func (p *prog) buildArgs(dir, way string, extra []string) []string {
+	ctx := filepath.Join(dir, "ctx")
+	args := []string{p.warden, "build", "--driver", "firecracker", "--no-compress",
+		"-o", filepath.Join(dir, "out"), "--tmpdir", filepath.Join(dir, "tmp")}
+	args = append(args, extra...)
+	if way == wayDirect {
+		args = append(args, "--script", filepath.Join(ctx, "build.sh"))
+	}
+	return append(args, ctx)
+}
+
+// build runs one build as the user and reads the probe's result from its
+// output.
+func (p *prog) build(name, way string, spec report.Spec, extra ...string) built {
+	dir := filepath.Join(p.out, fmt.Sprintf("%03d-%s", p.seq+1, name))
+	b := built{dir: filepath.Join(dir, "out"), tmp: filepath.Join(dir, "tmp"), code: -1}
+	if err := p.buildCtx(dir, way, "", spec); err != nil {
+		b.output = err.Error()
+		return b
+	}
+	b.code, b.output = p.cmd(name, true, p.buildArgs(dir, way, extra)...)
+	b.result, b.hasResult = readResult(b.output)
+	if !b.hasResult {
+		if log, err := os.ReadFile(filepath.Join(b.dir, "build-output.log")); err == nil {
+			b.result, b.hasResult = readResult(string(log))
+		}
+	}
+	return b
+}
+
+func readResult(out string) (report.Result, bool) {
+	var r report.Result
+	sc := bufio.NewScanner(strings.NewReader(out))
+	sc.Buffer(make([]byte, 1<<20), 1<<24)
+	for sc.Scan() {
+		if _, js, ok := strings.Cut(sc.Text(), report.Marker); ok {
+			return r, json.Unmarshal([]byte(js), &r) == nil
+		}
+	}
+	return r, false
+}
+
+// holder is a direct-boot build that holds a slot until stopped: the
+// "another build running" of case 2.
+type holder struct {
+	c   *exec.Cmd
+	log *os.File
+}
+
+// startHolder starts the holder and waits until its VMs run.
+func (p *prog) startHolder(name string) (*holder, error) {
+	p.seq++
+	dir := filepath.Join(p.out, fmt.Sprintf("%03d-%s", p.seq, name))
+	if err := p.buildCtx(dir, wayDirect, "#!/bin/sh\nsleep 900\n",
+		report.Spec{Mode: report.ModeLook}); err != nil {
+		return nil, err
+	}
+	log, err := os.Create(filepath.Join(p.out, fmt.Sprintf("%03d-%s.log", p.seq, name)))
+	if err != nil {
+		return nil, err
+	}
+	args := p.buildArgs(dir, wayDirect, nil)
+	c := exec.Command("runuser", append([]string{"-u", p.user, "--", "env", "-i",
+		"HOME=" + p.home, "USER=" + p.user, "LOGNAME=" + p.user,
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, args...)...)
+	c.Stdout, c.Stderr = log, log
+	if err := c.Start(); err != nil {
+		log.Close()
+		return nil, err
+	}
+	h := &holder{c: c, log: log}
+	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); {
+		if vmms() >= 2 {
+			return h, nil
+		}
+		time.Sleep(time.Second)
+	}
+	h.stop()
+	return nil, fmt.Errorf("the second build's VMs did not start within 3 minutes " +
+		"(its log is the evidence)")
+}
+
+// stop ends the holder as Ctrl-C would and waits for it.
+func (h *holder) stop() {
+	_ = h.c.Process.Signal(syscall.SIGINT)
+	done := make(chan struct{})
+	go func() { _ = h.c.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Minute):
+		_ = h.c.Process.Kill()
+		<-done
+	}
+	h.log.Close()
+}

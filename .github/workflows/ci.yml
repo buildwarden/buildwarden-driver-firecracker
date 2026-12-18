@@ -71,6 +71,7 @@ jobs:
           go-version-file: go.mod
       - run: make build
       - run: dist/warden-driver-firecracker describe
+      - run: make build-link
 
   # The suite's static tier, at the kit pin, against the driver binary
   # make build wrote (TEST-05).

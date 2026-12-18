@@ -9,7 +9,7 @@ GOLANGCI_LINT ?= golangci-lint
 # EXE is ".exe" when the target OS is Windows; go env GOEXE follows GOOS.
 EXE := $(shell go env GOEXE)
 
-.PHONY: build assets test lint driver-conformance clean
+.PHONY: build build-link assets test lint driver-conformance clean
 
 # dist/warden-driver-firecracker and, from the pin, dist/warden and the
 # guest binaries a build stages, all without cgo. dist/warden finds the
@@ -24,6 +24,15 @@ build:
 		$(KIT)/cmd/relay
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/warden-io-linux-amd64 \
 		$(KIT)/cmd/warden-io
+
+# The native proof of the build link (DRV-83): dist/build-link, run as
+# sudo dist/build-link on linux-kvm after make build and make assets, and the
+# probe it puts in each build, dist/build-link-probe.
+build-link:
+	@mkdir -p dist
+	CGO_ENABLED=0 go build -o dist/build-link ./tools/build-link
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/build-link-probe \
+		./tools/build-link/probe
 
 # The boot assets, beside the driver in dist/ under the names it looks for:
 # the guest kernel and the direct-boot launcher initramfs from this
