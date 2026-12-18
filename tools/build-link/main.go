@@ -5,10 +5,11 @@
 // linux-kvm host with at least two slots, none in use. It runs every build
 // and `warden doctor` as the user who ran sudo, with dist/warden, and breaks
 // each part of the build link for real, as root, one at a time, restoring it
-// before the next. It prints one line per case, `<case id> <what> :
-// pass|fail|not run: <why>`, keeps the evidence under -out, and exits 0 when
-// every case passes, 1 when one fails, otherwise 2 when one was not run; a
-// refusal to start is exit 2 too.
+// before the next. It ends by remaking the slots and running `sudo warden
+// doctor`, which must find the host sound. It prints one line per case,
+// `<case id> <what> : pass|fail|not run: <why>`, the end's line last, keeps
+// the evidence under -out, and exits 0 when every line passes, 1 when one
+// fails, otherwise 2 when one was not run; a refusal to start is exit 2 too.
 package main
 
 import (
@@ -44,12 +45,12 @@ func main() {
 	go func() {
 		s := <-sig
 		p.say("build-link: %v: restoring the host before exiting", s)
-		p.restoreAll()
+		p.end()
 		p.finish()
 		os.Exit(2)
 	}()
 	p.run()
-	p.restoreAll()
+	p.end()
 	os.Exit(p.finish())
 }
 
@@ -165,14 +166,40 @@ func (p *prog) skipped(id, what, why string) {
 }
 
 // restoreAll undoes what a case left broken, last first, and remakes the
-// slots.
-func (p *prog) restoreAll() {
+// slots, returning setup's exit code.
+func (p *prog) restoreAll() int {
 	for len(p.undo) > 0 {
 		f := p.undo[len(p.undo)-1]
 		p.undo = p.undo[:len(p.undo)-1]
 		f()
 	}
-	p.setup("setup-restore")
+	code, _ := p.setup("setup-restore")
+	return code
+}
+
+// end restores the host and shows it left sound (decision 8): the final
+// setup passes and `sudo warden doctor`, kept as evidence, is not blocked.
+// Its line is the run's last, and fails the run when either does not.
+func (p *prog) end() {
+	setup := p.restoreAll()
+	doctor, _ := p.doctor("doctor-root-end", true)
+	p.result("end", "the host is left sound (warden setup, then sudo warden doctor)",
+		setup == 0 && doctor == 0, endWhy(setup, doctor))
+}
+
+// endWhy says which of the end's setup and doctor failed, by exit code.
+func endWhy(setup, doctor int) string {
+	var bad []string
+	if setup != 0 {
+		bad = append(bad, fmt.Sprintf("warden setup exited %d", setup))
+	}
+	if doctor != 0 {
+		bad = append(bad, fmt.Sprintf("sudo warden doctor exited %d", doctor))
+	}
+	if len(bad) == 0 {
+		return ""
+	}
+	return strings.Join(bad, "; ") + ": see its evidence"
 }
 
 // finish gives the evidence to the build user and returns the exit code.

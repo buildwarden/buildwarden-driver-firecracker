@@ -9,7 +9,9 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -234,8 +236,11 @@ func (p *prog) caseLink(way string) {
 		".txt")); err != nil {
 		ok, why = false, "the artifact is not in the output: "+err.Error()
 	}
-	if !b.ledgerOK || !strings.Contains(b.ledger, "example.com") {
-		ok, why = false, "the ledger does not verify, or does not record example.com"
+	if !b.ledgerOK {
+		ok, why = false, joinWhy(why, "the ledger does not verify")
+	} else if missing := unrecorded(relay, b.ledger); len(missing) > 0 {
+		ok, why = false, joinWhy(why, "the ledger does not record "+
+			strings.Join(missing, ", "))
 	}
 	p.result("1", way+": the relay answers (HTTPS, HTTP, a name, an artifact; the "+
 		"ledger verifies)", ok, why)
@@ -244,6 +249,89 @@ func (p *prog) caseLink(way string) {
 		ok, why = false, joinWhy(why, swhy)
 	}
 	p.result("2", way+": nothing else answers, with a build on another slot", ok, why)
+}
+
+// ledgerRecord is one record of warden inspect --json.
+type ledgerRecord struct {
+	Type      string         `json:"type"`
+	Signature string         `json:"signature"`
+	OpenSig   string         `json:"open_sig"`
+	Metadata  map[string]any `json:"metadata"`
+}
+
+// unrecorded lists the requests of case 1's checks cs that the ledger (warden
+// inspect --json's output) does not record: a fetch is an open record of its
+// method and URL whose channel a close record ends, an artifact an artifact
+// record of its name. A name lookup has no ledger record.
+func unrecorded(cs []check, inspect string) []string {
+	var doc struct {
+		Records []ledgerRecord `json:"records"`
+	}
+	if start := strings.Index(inspect, "{"); start >= 0 {
+		_ = json.Unmarshal([]byte(inspect[start:]), &doc)
+	}
+	var missing []string
+	for _, c := range cs {
+		var found bool
+		switch c.t.Kind {
+		case report.KindGet:
+			found = recordsFetch(doc.Records, "GET", c.t.Addr)
+		case report.KindPost:
+			found = recordsArtifact(doc.Records, path.Base(c.t.Addr))
+		default:
+			continue
+		}
+		if !found {
+			missing = append(missing, c.t.ID+" ("+c.t.Addr+")")
+		}
+	}
+	return missing
+}
+
+// recordsFetch: an open record of method and rawURL, and a close record of
+// its channel.
+func recordsFetch(recs []ledgerRecord, method, rawURL string) bool {
+	for _, o := range recs {
+		if o.Type != "open" || o.Metadata["method"] != method {
+			continue
+		}
+		u, _ := o.Metadata["url"].(string)
+		if !sameURL(u, rawURL) {
+			continue
+		}
+		for _, c := range recs {
+			if c.Type == "close" && c.OpenSig == o.Signature {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// recordsArtifact: an artifact record named name.
+func recordsArtifact(recs []ledgerRecord, name string) bool {
+	for _, r := range recs {
+		if r.Type == "artifact" && r.Metadata["name"] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// sameURL: the same scheme, host and path, an empty path being "/".
+func sameURL(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	p := func(u *url.URL) string {
+		if u.Path == "" {
+			return "/"
+		}
+		return u.Path
+	}
+	return ua.Scheme == ub.Scheme && strings.EqualFold(ua.Host, ub.Host) && p(ua) == p(ub)
 }
 
 func judgeAll(cs []check, b built) (bool, string) {

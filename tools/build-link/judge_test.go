@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,4 +136,63 @@ func cert(t *testing.T, parent *x509.Certificate, parentKey *ecdsa.PrivateKey,
 		t.Fatal(err)
 	}
 	return c, key
+}
+
+// TestUnrecorded: case 1 finds each fetch as a closed channel of its method
+// and URL, and the artifact by its name, in warden inspect --json's output.
+func TestUnrecorded(t *testing.T) {
+	cs := relayChecks("disk")
+	open := func(sig, method, url string) string {
+		return `{"type":"open","signature":"` + sig + `","metadata":{"method":"` + method +
+			`","url":"` + url + `","protocol":"HTTP/1.1"}}`
+	}
+	closed := func(sig string) string {
+		return `{"type":"close","signature":"c` + sig + `","open_sig":"` + sig + `"}`
+	}
+	artifact := `{"type":"artifact","signature":"a","open_sig":"p","metadata":` +
+		`{"name":"build-link-disk.txt","context":{}}}`
+	inspect := func(recs ...string) string {
+		return "warden: verifying\n" + `{"header":{"valid":true},"records":[` +
+			strings.Join(recs, ",") + `]}`
+	}
+	all := []string{open("s1", "GET", "https://example.com/"), closed("s1"),
+		open("s2", "GET", "http://example.com"), closed("s2"),
+		open("p", "POST", "http://artifacts/build-link-disk.txt"), artifact}
+	if got := unrecorded(cs, inspect(all...)); len(got) != 0 {
+		t.Fatalf("every request recorded, yet missing %v", got)
+	}
+	for name, tc := range map[string]struct {
+		recs []string
+		want string
+	}{
+		"the HTTP fetch never closed": {append(slices.Clone(all[:3]), all[4:]...),
+			"http (http://example.com/)"},
+		"only HTTPS recorded": {[]string{open("s1", "GET", "https://example.com/"),
+			closed("s1"), open("s2", "GET", "https://example.com/"), closed("s2"),
+			all[4], artifact}, "http (http://example.com/)"},
+		"no artifact": {all[:5], "artifact (http://artifacts/build-link-disk.txt)"},
+		"no ledger": {nil, "https (https://example.com/), http (http://example.com/), " +
+			"artifact (http://artifacts/build-link-disk.txt)"},
+	} {
+		if got := strings.Join(unrecorded(cs, inspect(tc.recs...)), ", "); got != tc.want {
+			t.Errorf("%s: missing %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// TestEndWhy: the end's line names which of setup and doctor failed.
+func TestEndWhy(t *testing.T) {
+	for _, tc := range []struct {
+		setup, doctor int
+		want          string
+	}{
+		{0, 0, ""},
+		{1, 0, "warden setup exited 1: see its evidence"},
+		{0, 1, "sudo warden doctor exited 1: see its evidence"},
+		{1, 1, "warden setup exited 1; sudo warden doctor exited 1: see its evidence"},
+	} {
+		if got := endWhy(tc.setup, tc.doctor); got != tc.want {
+			t.Errorf("endWhy(%d, %d) = %q, want %q", tc.setup, tc.doctor, got, tc.want)
+		}
+	}
 }
