@@ -190,7 +190,8 @@ func (r *report) buildLink(h host, slots []Slot, uid int, root bool) {
 }
 
 // firewalld reports part firewalld: sound when firewalld is not running;
-// skipped when it does not answer a user's query; as root, unsound then.
+// skipped when it refuses a user its zones; as root, unsound then. Any other
+// failure to tell a TAP's zone is that slot unsound (checkFirewalld).
 func (r *report) firewalld(h host, slots []Slot, root bool) {
 	what := "build link: " + partFirewalld
 	if !firewalldRunning(h) {

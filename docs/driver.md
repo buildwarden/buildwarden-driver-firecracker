@@ -75,9 +75,9 @@ slot's off the bridge, takes the upstream TAP off any bridge, flushes the
 addresses of the bridge and its two TAPs, gives the upstream TAP its address
 alone, and makes again a bridge that is not one and a TAP another user owns.
 An upstream TAP that already has exactly its address keeps it, and warden's
-own table and chains are reloaded; no other rule is touched. So `sudo warden
-setup --driver firecracker` is the fix for every refusal of a build's slot
-but firewalld's and a held TAP's.
+own table and chains are reloaded; no other rule is touched, and every slot
+interface is set up. So `sudo warden setup --driver firecracker` is the fix
+for every refusal of a build's slot but firewalld's and a held TAP's.
 
 Because the reload briefly removes the slots' rules, setup refuses while any
 slot is in use: a VM has one of its TAPs open (a running build, VMs left by
@@ -151,9 +151,10 @@ A `FAIL` line names the first unsound slot, what is wrong, how many more
 slots are unsound, and the fix. Run it with sudo to check every part: without
 root, `slot rules` and the host firewall posture are `skip` (only root reads
 them), and so is `firewalld` when firewalld does not let your user read its
-zones. Under sudo the other checks are of the user who ran sudo (their slots,
-kvm group and leftover VMMs), and the reflink probe is skipped: run doctor
-without sudo for it.
+zones (any other failure of `firewall-cmd` is a `FAIL`). Under sudo the
+other checks are of the user who ran sudo (their slots, kvm group and
+leftover VMMs), and the reflink probe is skipped: run doctor without sudo for
+it.
 
 ## The build link
 
@@ -190,10 +191,10 @@ The guide, the errors and `doctor` name the parts alike. Slot `<i>` is
 
 | Part | Sound when | The per-build check |
 |---|---|---|
-| `slot interfaces` | `wfc<i>b` is a bridge whose ports are exactly `wfc<i>r` and `wfc<i>g`; `wfc<i>u` is no bridge's port; the three TAPs belong to the build's user, and none is held by a process when the build starts | checks it |
+| `slot interfaces` | `wfc<i>b` is a bridge whose ports are exactly `wfc<i>r` and `wfc<i>g`; `wfc<i>u` is no bridge's port; the three TAPs belong to the build's user, and when the build starts each is up and none is held by a process | checks it |
 | `slot sysctls` | the slot's sysctls and `net.ipv4.ip_forward` are as setup sets them | checks it; a probe checks `ip_forward` |
 | `slot addresses` | `wfc<i>b`, `wfc<i>r` and `wfc<i>g` have no address; `wfc<i>u` has exactly the slot's host address `/30`; none has an IPv6 address | checks it |
-| `firewalld` | firewalld is not running, or it puts `wfc<i>u` in its `trusted` zone | checks it when firewalld lets the build's user read its zones |
+| `firewalld` | firewalld is not running, or it puts `wfc<i>u` in its `trusted` zone | checks it when firewalld lets the build's user read its zones; refuses the build when `firewall-cmd` fails otherwise, naming the failure |
 | `slot rules` | the bridge table and the `WARDEN-FC` chains hold exactly the rules setup makes for the slots present, in setup's order, and each jump is the first rule of its hook | cannot see it: only root reads them |
 
 Every build checks the slot it takes, after it has taken it and before
@@ -206,8 +207,10 @@ build, which exits 1 with nothing started and the slot released:
 ```
 
 A TAP held by another process gets the fix to stop it (`warden clean
---driver firecracker` stops VMMs a build left), and an untrusted upstream TAP
-the firewalld loop of [Setup](#setup).
+--driver firecracker` stops VMMs a build left), an untrusted upstream TAP
+the firewalld loop of [Setup](#setup), and a `firewall-cmd` that fails to
+tell a TAP's zone the fix to make it answer. A TAP that is down refuses the
+build too: the kernel then hides whether a process holds it.
 
 What a build cannot see, `doctor` checks with root: run `sudo warden doctor
 --driver firecracker` after setup, and after any change to the host's
@@ -266,8 +269,10 @@ firewalld's iptables backend, other distributions, and WSL2.
 The proof is this repository's own program: `make build-link`, then `sudo
 dist/build-link` on a host with at least two slots and none in use. It runs
 builds and `warden doctor` as the user who ran sudo, breaks each part for
-real as root one at a time and restores it, and prints one line per case,
-with the evidence under `dist/build-link/<UTC time>/` (`-out` sets it).
+real as root one at a time and restores it, and ends by re-running setup and
+`sudo warden doctor`, which must find the host sound. It prints one line per
+case and one for the end, with the evidence under `dist/build-link/<UTC
+time>/` (`-out` sets it).
 
 ## Upstream DNS
 

@@ -14,6 +14,7 @@ import (
 type fakeHost struct {
 	ran     []string
 	fail    map[string]bool   // a command line that fails
+	errText map[string]string // a failing command line's error, as realHost gives it
 	outputs map[string]string // a command line's stdout
 	files   map[string]string
 	links   map[string]string
@@ -37,7 +38,7 @@ type fakeHost struct {
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
-		fail: map[string]bool{}, outputs: map[string]string{}, files: map[string]string{},
+		fail: map[string]bool{}, errText: map[string]string{}, outputs: map[string]string{}, files: map[string]string{},
 		links: map[string]string{}, dirs: map[string][]string{}, missing: map[string]bool{}, env: map[string]string{},
 		heldLocks: map[string]bool{}, uid: 1000, inKVM: true,
 	}
@@ -63,6 +64,9 @@ func (f *fakeHost) output(args []string) (string, error) {
 	line := strings.Join(args, " ")
 	f.ran = append(f.ran, line)
 	if f.fail[line] {
+		if e, ok := f.errText[line]; ok {
+			return f.outputs[line], errors.New(e)
+		}
 		return f.outputs[line], errors.New("exit status 1")
 	}
 	return f.outputs[line], nil
@@ -201,6 +205,7 @@ func (f *fakeHost) withSoundSlots(n, uid int) *fakeHost {
 		f.dirs[netDir+s.Bridge()+"/brif"] = slices.Clone(w.ports)
 		for _, tap := range []string{s.RelayTap(), s.GuestTap(), s.UpstreamTap()} {
 			f.files[netDir+tap+"/carrier"] = "0\n"
+			f.files[netDir+tap+"/flags"] = "0x1003\n"
 		}
 		for _, kv := range w.sysctls {
 			f.files["/proc/sys/"+strings.ReplaceAll(kv.key, ".", "/")] = kv.value + "\n"

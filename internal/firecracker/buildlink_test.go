@@ -54,6 +54,16 @@ func TestBuildLinkCheck(t *testing.T) {
 		"tap held": {func(h *fakeHost) { h.files[netDir+"wfc1g/carrier"] = "1\n" },
 			"slot interfaces: slot 1: wfc1g is held by a process no build of this " +
 				"user records", attachFix},
+		// The kernel refuses a down TAP's carrier: whether it is held is
+		// unknown, so the build is refused rather than passed.
+		"tap down": {func(h *fakeHost) {
+			delete(h.files, netDir+"wfc1g/carrier")
+			h.files[netDir+"wfc1g/flags"] = "0x1002\n"
+		}, "slot interfaces: slot 1: wfc1g is down", setupFix},
+		"tap carrier unreadable": {func(h *fakeHost) {
+			delete(h.files, netDir+"wfc1g/carrier")
+		}, "slot interfaces: slot 1: wfc1g's carrier cannot be read: file does not exist",
+			setupFix},
 		"disable_ipv6": {func(h *fakeHost) {
 			h.files["/proc/sys/net/ipv6/conf/wfc1b/disable_ipv6"] = "0\n"
 		}, "slot sysctls: slot 1: net.ipv6.conf.wfc1b.disable_ipv6 is 0, setup sets 1",
@@ -88,6 +98,22 @@ func TestBuildLinkCheck(t *testing.T) {
 			h.outputs["firewall-cmd --get-zone-of-interface=wfc1u"] = "no zone\n"
 		}, "firewalld: slot 1: firewalld puts wfc1u in no zone, not trusted",
 			firewalldFix(2)},
+		// Only firewalld's refusal of the query says nothing of the part: any
+		// other failure leaves the zone unknown, and refuses the build.
+		"firewalld not running": {func(h *fakeHost) {
+			firewalld("")(h)
+			h.fail["firewall-cmd --get-zone-of-interface=wfc1u"] = true
+			h.errText["firewall-cmd --get-zone-of-interface=wfc1u"] =
+				"exit status 252: FirewallD is not running"
+		}, "firewalld: slot 1: firewalld did not tell the zone of wfc1u: exit status 252: " +
+			"FirewallD is not running", zoneQueryFix},
+		"firewall-cmd not on PATH": {func(h *fakeHost) {
+			firewalld("")(h)
+			h.fail["firewall-cmd --get-zone-of-interface=wfc1u"] = true
+			h.errText["firewall-cmd --get-zone-of-interface=wfc1u"] =
+				`exec: "firewall-cmd": executable file not found in $PATH`
+		}, `firewalld: slot 1: firewalld did not tell the zone of wfc1u: exec: ` +
+			`"firewall-cmd": executable file not found in $PATH`, zoneQueryFix},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFakeHost().withSoundSlots(2, 1000)
@@ -104,10 +130,7 @@ func TestBuildLinkCheck(t *testing.T) {
 	// firewalld trusting the TAP, or refusing this user its zones, passes.
 	for name, mut := range map[string]func(*fakeHost){
 		"trusted": firewalld("trusted"),
-		"refused": func(h *fakeHost) {
-			firewalld("")(h)
-			h.fail["firewall-cmd --get-zone-of-interface=wfc1u"] = true
-		},
+		"refused": func(h *fakeHost) { refuseZones(h, "wfc1u") },
 	} {
 		h := newFakeHost().withSoundSlots(2, 1000)
 		mut(h)
@@ -115,6 +138,20 @@ func TestBuildLinkCheck(t *testing.T) {
 			t.Errorf("firewalld %s: %v", name, err)
 		}
 	}
+}
+
+// zoneQueryFix is the fix when firewall-cmd fails to tell wfc1u's zone.
+const zoneQueryFix = "make firewall-cmd --get-zone-of-interface=wfc1u answer " +
+	"(firewalld running, firewall-cmd on PATH), then retry"
+
+// refuseZones makes firewalld run and refuse this user tap's zone, as
+// firewall-cmd does when polkit refuses the query.
+func refuseZones(h *fakeHost, tap string) {
+	delete(h.fail, "systemctl is-active -q firewalld")
+	line := "firewall-cmd --get-zone-of-interface=" + tap
+	h.fail[line] = true
+	h.errText[line] = "exit status 253: Authorization failed.\n    Make sure polkit " +
+		"agent is running or run the application as superuser."
 }
 
 func fixOr(fe *driver.FixableError) string {
@@ -345,12 +382,25 @@ func TestDoctorBuildLink(t *testing.T) {
 	}
 
 	h = doctorBuildLinkHost()
-	delete(h.fail, "systemctl is-active -q firewalld")
-	h.fail["firewall-cmd --get-zone-of-interface=wfc0u"] = true
+	refuseZones(h, "wfc0u")
 	out, _ = runDoctor(h)
 	if !strings.Contains(out, "skip  build link: firewalld (firewalld does not let this "+
 		"user read its zones: sudo warden doctor --driver firecracker)\n") {
 		t.Fatalf("firewalld refusing:\n%s", out)
+	}
+
+	// Any other failure of firewall-cmd is no refusal: the slot is unsound.
+	h = doctorBuildLinkHost()
+	delete(h.fail, "systemctl is-active -q firewalld")
+	h.fail["firewall-cmd --get-zone-of-interface=wfc0u"] = true
+	h.errText["firewall-cmd --get-zone-of-interface=wfc0u"] =
+		"exit status 252: FirewallD is not running"
+	h.outputs["firewall-cmd --get-zone-of-interface=wfc1u"] = "trusted\n"
+	out, blocked = runDoctor(h)
+	if !blocked || !strings.Contains(out, "FAIL  build link: firewalld\n      slot 0: "+
+		"firewalld did not tell the zone of wfc0u: exit status 252: FirewallD is not "+
+		"running\n      to fix: make firewall-cmd --get-zone-of-interface=wfc0u answer") {
+		t.Fatalf("firewall-cmd failing:\n%s", out)
 	}
 
 	h = rulesHost(t)
@@ -374,9 +424,15 @@ func TestDoctorBuildLink(t *testing.T) {
 	}
 	h.fail["firewall-cmd --get-zone-of-interface=wfc0u"] = true
 	if out, blocked = runDoctor(h); !blocked ||
-		!strings.Contains(out, "FAIL  build link: firewalld\n      firewalld did not "+
-			"tell the zone of wfc0u") {
+		!strings.Contains(out, "FAIL  build link: firewalld\n      slot 0: firewalld did "+
+			"not tell the zone of wfc0u: exit status 1") {
 		t.Errorf("root doctor, firewalld not answering:\n%s", out)
+	}
+	refuseZones(h, "wfc0u")
+	if out, blocked = runDoctor(h); !blocked ||
+		!strings.Contains(out, "FAIL  build link: firewalld\n      firewalld does not let "+
+			"this user read its zones\n") {
+		t.Errorf("root doctor, firewalld refusing:\n%s", out)
 	}
 }
 

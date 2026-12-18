@@ -1,6 +1,7 @@
 package firecracker
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -93,7 +94,10 @@ func hostSysctls() []sysctlSetting {
 // checkInterfaces is part slot interfaces of s for the user uid. At a
 // build's start (atStart) a TAP attached to a process is unsound too: the
 // build has killed the VMMs its user's builds recorded on the slot, so the
-// holder is something else, a second endpoint on the build's segment.
+// holder is something else, a second endpoint on the build's segment. A TAP
+// whose carrier cannot be read is unsound then as well, since whether it is
+// held is unknown: the kernel refuses the read while the TAP is down, and
+// setup sets every slot link up.
 func checkInterfaces(h host, s Slot, uid int, atStart bool) *problem {
 	if p := checkBridge(h, s); p != nil {
 		return p
@@ -113,8 +117,13 @@ func checkInterfaces(h host, s Slot, uid int, atStart bool) *problem {
 		if !atStart {
 			break
 		}
-		if carrier, err := h.readFile(netDir + tap + "/carrier"); err == nil &&
-			strings.TrimSpace(string(carrier)) == "1" {
+		carrier, err := h.readFile(netDir + tap + "/carrier")
+		switch {
+		case err != nil && !linkUp(h, tap):
+			return setupProblem("%s is down", tap)
+		case err != nil:
+			return setupProblem("%s's carrier cannot be read: %v", tap, err)
+		case strings.TrimSpace(string(carrier)) == "1":
 			return &problem{
 				what: tap + " is held by a process no build of this user records",
 				fix: "stop the process that has " + tap + " open; warden clean " +
@@ -122,6 +131,19 @@ func checkInterfaces(h host, s Slot, uid int, atStart bool) *problem {
 		}
 	}
 	return nil
+}
+
+// iffUp is IFF_UP, the flag `ip link set <l> up` sets.
+const iffUp = 0x1
+
+// linkUp is whether l is set up, from its flags in sysfs.
+func linkUp(h host, l string) bool {
+	b, err := h.readFile(netDir + l + "/flags")
+	if err != nil {
+		return false
+	}
+	flags, err := strconv.ParseUint(strings.TrimSpace(string(b)), 0, 32)
+	return err == nil && flags&iffUp != 0
 }
 
 // checkBridge is the shape of slot s: its four interfaces exist, the bridge
@@ -248,13 +270,26 @@ func firewalldFix(n int) string {
 		"sudo warden setup --driver firecracker", n-1)
 }
 
+// errFirewalldRefused is firewalld refusing this user's query of its zones,
+// the one firewall-cmd failure that says nothing of the part (DRV-82).
+var errFirewalldRefused = errors.New("firewalld does not let this user read its zones")
+
+// firewalldNotAuthorized is firewall-cmd's exit code when polkit refuses the
+// query (firewalld's errors.NOT_AUTHORIZED), and its message.
+const (
+	firewalldNotAuthorized = "exit status 253"
+	firewalldAuthFailed    = "Authorization failed"
+)
+
 // checkFirewalld is part firewalld of s, with firewalld running, for a host
 // of n slots: firewalld itself is asked which zone the upstream TAP is in.
-// A non-nil error is firewalld not answering (it refuses this user's query),
-// which says nothing of the part.
+// It returns errFirewalldRefused when firewalld refuses this user the query,
+// which says nothing of the part; any other failure of firewall-cmd leaves
+// the zone unknown, an unsound part that names the failure.
 func checkFirewalld(h host, s Slot, n int) (*problem, error) {
 	u := s.UpstreamTap()
-	out, err := h.output([]string{"firewall-cmd", "--get-zone-of-interface=" + u})
+	query := "firewall-cmd --get-zone-of-interface=" + u
+	out, err := h.output(strings.Fields(query))
 	zone := strings.TrimSpace(out)
 	switch {
 	case err == nil && zone == "trusted":
@@ -265,15 +300,22 @@ func checkFirewalld(h host, s Slot, n int) (*problem, error) {
 	case strings.Contains(out, "no zone") || strings.Contains(err.Error(), "no zone"):
 		return &problem{what: fmt.Sprintf("firewalld puts %s in no zone, not trusted", u),
 			fix: firewalldFix(n)}, nil
+	case strings.Contains(err.Error(), firewalldNotAuthorized) ||
+		strings.Contains(out+err.Error(), firewalldAuthFailed):
+		return nil, errFirewalldRefused
 	}
-	return nil, fmt.Errorf("firewalld did not tell the zone of %s: %w", u, err)
+	return &problem{
+		what: fmt.Sprintf("firewalld did not tell the zone of %s: %s",
+			u, strings.TrimSpace(err.Error())),
+		fix: "make " + query + " answer (firewalld running, firewall-cmd on " +
+			"PATH), then retry"}, nil
 }
 
 // checkBuildLink is the per-build check (DRV-82) of slot s, which the build
 // holds, for the user uid, whose slots number n: each part the build's
 // privileges can see, in the parts' order, the first unsound one refusing
 // the build. It says nothing of slot rules, which only root reads, nor of
-// firewalld when firewalld does not answer this user.
+// firewalld when firewalld refuses this user its zones.
 func checkBuildLink(h host, s Slot, uid, n int) error {
 	if p := checkInterfaces(h, s, uid, true); p != nil {
 		return linkError(partInterfaces, s, p)
@@ -289,7 +331,7 @@ func checkBuildLink(h host, s Slot, uid, n int) error {
 		return linkError(partAddresses, s, p)
 	}
 	if firewalldRunning(h) {
-		if p, err := checkFirewalld(h, s, n); err == nil && p != nil {
+		if p, _ := checkFirewalld(h, s, n); p != nil {
 			return linkError(partFirewalld, s, p)
 		}
 	}
@@ -350,7 +392,8 @@ func checkSetupFirewalld(h host, n int) error {
 	for i := 0; i < n; i++ {
 		p, err := checkFirewalld(h, Slot(i), n)
 		if err != nil {
-			return err
+			return fmt.Errorf("asking firewalld the zone of %s: %w",
+				Slot(i).UpstreamTap(), err)
 		}
 		if p != nil {
 			return linkError(partFirewalld, Slot(i), p)
