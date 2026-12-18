@@ -62,7 +62,7 @@ func slotVMMs(s Slot) []vmmRecord {
 	if err != nil {
 		return nil
 	}
-	return liveVMMs(parsePidFile(string(b)), os.ReadFile, os.Readlink)
+	return liveVMMs(parsePidFile(string(b)), realHost{})
 }
 
 func anyKept(recs []vmmRecord) bool {
@@ -74,7 +74,8 @@ func anyKept(recs []vmmRecord) bool {
 	return false
 }
 
-// killVMMs SIGKILLs each VMM and waits for it to be gone.
+// killVMMs SIGKILLs each VMM and waits up to reapWait for it to be gone, not
+// only unable to run (present): until then it may hold the slot's TAPs.
 func killVMMs(recs []vmmRecord) error {
 	for _, r := range recs {
 		if err := syscall.Kill(r.pid, syscall.SIGKILL); err != nil && !errors.Is(err,
@@ -82,14 +83,15 @@ func killVMMs(recs []vmmRecord) error {
 			return fmt.Errorf("killing stale VMM %d: %w", r.pid, err)
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(reapWait)
 	for time.Now().Before(deadline) {
-		if len(liveVMMs(recs, os.ReadFile, os.Readlink)) == 0 {
+		if len(liveVMMs(recs, realHost{})) == 0 {
 			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("stale VMMs %v did not exit after SIGKILL", pids(recs))
+	return fmt.Errorf("stale VMMs %v did not exit within %s of SIGKILL", pids(recs),
+		reapWait)
 }
 
 func pids(recs []vmmRecord) []string {

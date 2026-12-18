@@ -279,7 +279,7 @@ func checkOrphans(h host, slots []Slot) error {
 		if err != nil {
 			continue
 		}
-		for _, v := range liveVMMs(parsePidFile(string(b)), h.readFile, h.readlink) {
+		for _, v := range liveVMMs(parsePidFile(string(b)), h) {
 			what := fmt.Sprintf("slot %d pid %d", s, v.pid)
 			if v.keep {
 				what += " (--keep-vms)"

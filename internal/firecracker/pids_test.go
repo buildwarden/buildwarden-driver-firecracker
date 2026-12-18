@@ -2,6 +2,8 @@ package firecracker
 
 import (
 	"os"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -51,38 +53,57 @@ func TestPidFileSpacedPath(t *testing.T) {
 }
 
 // TestLiveVMMs is stale-VMM detection: only a pid that still runs the
-// recorded executable from the recorded start time counts.
+// recorded executable from the recorded start time counts, or one that has
+// lost its executable while exiting and still has a thread, which may hold
+// the slot's TAPs.
 func TestLiveVMMs(t *testing.T) {
-	files := map[string]string{
+	zombie := strings.Replace(statLine, ") S ", ") Z ", 1)
+	h := newFakeHost()
+	h.files = map[string]string{
 		"/proc/4242/stat": statLine,
 		"/proc/5000/stat": statLine, // pid reused: same stat, other exe
 		"/proc/6000/stat": statLine, // started at another time than recorded
+		"/proc/7100/stat": statLine, // exiting: its memory, and exe, gone
+		"/proc/7200/stat": zombie,   // its leader exited, a thread left
+		"/proc/7300/stat": zombie,   // exited, not yet collected
 	}
-	links := map[string]string{
+	h.links = map[string]string{
 		"/proc/4242/exe": "/usr/local/bin/firecracker (deleted)",
 		"/proc/5000/exe": "/usr/bin/bash",
 		"/proc/6000/exe": "/usr/local/bin/firecracker",
 	}
-	read := func(p string) ([]byte, error) {
-		if s, ok := files[p]; ok {
-			return []byte(s), nil
-		}
-		return nil, os.ErrNotExist
-	}
-	link := func(p string) (string, error) {
-		if s, ok := links[p]; ok {
-			return s, nil
-		}
-		return "", os.ErrNotExist
+	h.dirs = map[string][]string{
+		"/proc/7100/task": {"7100"},
+		"/proc/7200/task": {"7200", "7201"},
+		"/proc/7300/task": {"7300"},
 	}
 	fc := "/usr/local/bin/firecracker"
-	live := liveVMMs([]vmmRecord{
-		{pid: 4242, start: 987654, exe: fc},
-		{pid: 5000, start: 987654, exe: fc},
-		{pid: 6000, start: 1, exe: fc},
-		{pid: 7000, start: 987654, exe: fc}, // gone
-	}, read, link)
-	if len(live) != 1 || live[0].pid != 4242 {
-		t.Fatalf("live = %+v, want only 4242", live)
+	var recs []vmmRecord
+	for _, pid := range []int{4242, 5000, 6000, 7000, 7100, 7200, 7300} {
+		start := uint64(987654)
+		if pid == 6000 {
+			start = 1
+		}
+		recs = append(recs, vmmRecord{pid: pid, start: start, exe: fc})
+	}
+	var got []int
+	for _, r := range liveVMMs(recs, h) {
+		got = append(got, r.pid)
+	}
+	if want := []int{4242, 7100, 7200}; !slices.Equal(got, want) {
+		t.Fatalf("live = %v, want %v", got, want)
+	}
+
+	// What present cannot look at is an error, never a process gone.
+	h.files["/proc/8000/stat"] = statLine
+	denied := &deniedExe{fakeHost: h}
+	if ok, err := present(denied, process{PID: 8000, Started: 987654,
+		Executable: fc}); ok || err == nil {
+		t.Fatalf("present over an unreadable exe = %v, %v; want an error", ok, err)
 	}
 }
+
+// deniedExe is a fake host whose exe links cannot be read for permission.
+type deniedExe struct{ *fakeHost }
+
+func (deniedExe) readlink(string) (string, error) { return "", os.ErrPermission }

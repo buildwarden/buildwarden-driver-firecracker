@@ -1,10 +1,13 @@
 package firecracker
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/buildwarden/buildwarden/driver"
 )
@@ -80,26 +83,88 @@ func procStartTime(stat string) (uint64, error) {
 	return strconv.ParseUint(f[19], 10, 64)
 }
 
-// liveVMMs returns the recorded VMMs still running: the pid exists, started
-// at the recorded time, and runs the recorded executable.
-func liveVMMs(recs []vmmRecord, readFile func(string) ([]byte, error),
-	readlink func(string) (string, error)) []vmmRecord {
+// procFS is what is read of /proc to tell whether a recorded process is
+// still there: realHost, or a test's fake.
+type procFS interface {
+	readFile(path string) ([]byte, error)
+	readlink(path string) (string, error)
+	readDir(path string) ([]string, error)
+}
+
+// liveVMMs returns the recorded VMMs still there (present).
+func liveVMMs(recs []vmmRecord, proc procFS) []vmmRecord {
 	var live []vmmRecord
 	for _, r := range recs {
-		proc := "/proc/" + strconv.Itoa(r.pid)
-		stat, err := readFile(proc + "/stat")
-		if err != nil {
-			continue
+		p := process{PID: r.pid, Started: r.start, Executable: r.exe}
+		if ok, _ := present(proc, p); ok {
+			live = append(live, r)
 		}
-		start, err := procStartTime(string(stat))
-		if err != nil || start != r.start {
-			continue
-		}
-		exe, err := readlink(proc + "/exe")
-		if err != nil || strings.TrimSuffix(exe, " (deleted)") != r.exe {
-			continue
-		}
-		live = append(live, r)
 	}
 	return live
+}
+
+// present reports whether the process p records is still there: its pid
+// exists with the recorded start time, and either runs the recorded
+// executable or is exiting with a thread left. A process killed is not gone
+// when its executable can no longer be read: the kernel drops a thread's
+// memory, and with it /proc/<pid>/exe, before it closes the files the
+// threads share, so a VMM in that state still holds its TAPs (a large
+// guest's memory takes seconds to free). It is gone once it is a zombie
+// with no other thread, which holds nothing. An error is a process present
+// cannot look at.
+func present(pfs procFS, p process) (bool, error) {
+	proc := "/proc/" + strconv.Itoa(p.PID)
+	stat, err := pfs.readFile(proc + "/stat")
+	if gone(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	start, err := procStartTime(string(stat))
+	if err != nil {
+		return false, fmt.Errorf("%s/stat: %w", proc, err)
+	}
+	if start != p.Started {
+		return false, nil
+	}
+	exe, err := pfs.readlink(proc + "/exe")
+	if err == nil {
+		return strings.TrimSuffix(exe, " (deleted)") == p.Executable, nil
+	}
+	if !gone(err) {
+		return false, err
+	}
+	tasks, err := pfs.readDir(proc + "/task")
+	if gone(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tasks {
+		if t != strconv.Itoa(p.PID) {
+			return true, nil
+		}
+	}
+	return procState(string(stat)) != "Z", nil
+}
+
+// procState is field 3 (state) of a /proc/<pid>/stat line, counted from the
+// last ')' as procStartTime counts.
+func procState(stat string) string {
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return ""
+	}
+	f := strings.Fields(stat[i+1:])
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
+
+// gone is whether a /proc read failed because the process is gone.
+func gone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }

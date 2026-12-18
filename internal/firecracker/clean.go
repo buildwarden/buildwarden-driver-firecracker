@@ -78,7 +78,7 @@ func reapVMMs(out io.Writer) int {
 			continue
 		}
 		b, _ := os.ReadFile(p)
-		live := liveVMMs(parsePidFile(string(b)), os.ReadFile, os.Readlink)
+		live := liveVMMs(parsePidFile(string(b)), realHost{})
 		if len(live) > 0 {
 			if err := killVMMs(live); err != nil {
 				fmt.Fprintf(out, "Killing VMMs on slot %d: %v\n", s, err)

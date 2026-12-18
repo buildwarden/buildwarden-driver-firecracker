@@ -334,6 +334,10 @@ build on a slot kills such leftovers too.
 gone, from the state file the driver saved for it: the build's driver
 process, when the process of the recorded ID still has the recorded start
 time and executable; the VMMs on the build's slot, when no build holds it;
-and the build's work directories, once its lock is free. It prints a line
-for each and counts them in its total. Something it cannot look at, kill or
+and the build's work directories, once its lock is free. A process killed
+counts as gone only once it has exited whole, its files closed: a VMM whose
+executable can no longer be read while it frees its guest's memory still
+holds its slot's TAPs, so clean, and the next build on the slot, kill it
+and wait for it, 10 s at most. It prints a line for each and counts them in
+its total. Something it cannot look at, kill or
 remove fails the clean with the fix, and that build's files are kept.
