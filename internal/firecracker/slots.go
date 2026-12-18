@@ -107,6 +107,9 @@ type setupParams struct {
 	// repair holds what setup found wrong on a slot that exists, which it
 	// makes right (slotRepairs).
 	repair map[Slot]slotRepair
+	// remove are the interfaces of the slots numbered slots and up that
+	// setup found (slotsFrom), which it deletes.
+	remove []string
 }
 
 // slotRepair is what setup changes on a slot it finds, beyond making what is
@@ -150,11 +153,14 @@ func ip6t(args ...string) []string { return append([]string{"ip6tables", "-w"}, 
 func sysctl(kv ...string) step { return cmd(append([]string{"sysctl", "-qw"}, kv...)...) }
 
 // setupSteps is the whole of setup's host change, in order: its own rules
-// flushed, the bridge table, the chains, each slot's interfaces, sysctls and
-// rules, the catch-all drops, the jumps, and last ip_forward, so forwarding
-// is on only once every drop is in place.
+// flushed, the slots beyond p.slots deleted, the bridge table, the chains,
+// each slot's interfaces, sysctls and rules, the catch-all drops, the jumps,
+// and last ip_forward, so forwarding is on only once every drop is in place.
 func setupSteps(p setupParams) []step {
 	out := flushSteps()
+	for _, l := range p.remove {
+		out = append(out, cmd("ip", "link", "del", l))
+	}
 	out = append(out,
 		cmd("nft", "add", "table", "bridge", nftTable),
 		cmd("nft", "add", "chain", "bridge", nftTable, "input",

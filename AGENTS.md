@@ -51,6 +51,7 @@ How `linux-kvm` validates, from this repository at the pushed head, after
 `make build` and `make assets`, with `dist/warden`:
 
 1. Setup and doctor: `sudo dist/warden setup --driver firecracker --slots 2`,
+   which leaves exactly two slots (it removes any others and says how many),
    then `dist/warden doctor --driver firecracker` as root and as the user;
    `dist/warden driver list` shows the driver beside warden. A session that
    cannot run `sudo` gives the step back with the reason.

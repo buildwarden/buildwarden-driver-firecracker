@@ -15,7 +15,7 @@
 # ACCEPT, or a running firewalld that does not put an upstream TAP in its
 # trusted zone, makes `up` refuse and print the fix (a11). Like setup, `up`
 # makes each slot exactly as the build link's parts state (the driver's
-# guide, "The build link").
+# guide, "The build link"), and removes the slots numbered N and up.
 #
 # Usage: warden-fc-slots up [N] [--user U]   (N slots, 1-256, default 16)
 #        warden-fc-slots down
@@ -172,6 +172,16 @@ up() {
 	up_mtu="$(cat "/sys/class/net/$up_if/mtu")"
 	flush_rules
 
+	# Exactly N slots, as setup leaves: the slots numbered N and up go.
+	removed=""
+	for l in $(ip -o link show | awk -F': ' '{ sub(/@.*/, "", $2); print $2 }' | grep -E '^wfc[0-9]+[rgub]$' || true); do
+		i="${l#wfc}"
+		i="${i%?}"
+		[ "$i" -ge "$slots" ] || continue
+		ip link del "$l"
+		case " $removed " in *" $i "*) ;; *) removed="$removed $i" ;; esac
+	done
+
 	nft -f - <<-EOF
 		table bridge warden_fc {
 			chain input {
@@ -273,6 +283,7 @@ up() {
 	# Only once the drops are in place.
 	sysctl -qw net.ipv4.ip_forward=1
 	echo "warden-fc-slots: $slots slot(s) for $user (uid $uid), uplink $up_if (mtu $up_mtu)"
+	echo "warden-fc-slots: slots numbered $slots and up removed: $(echo $removed | wc -w)"
 }
 
 status() {

@@ -16,9 +16,10 @@ import (
 
 // RunSetup is `warden setup --driver firecracker`: as root, once per boot,
 // it makes opts.Slots network slots owned by the user who ran sudo, with the
-// bridge table and WARDEN-FC rules that isolate them (Decision 4). It is
-// idempotent: existing interfaces are verified, warden's own rules reloaded.
-// It refuses to run while any slot is in use, since the reload would leave
+// bridge table and WARDEN-FC rules that isolate them (Decision 4), and
+// deletes the slots numbered opts.Slots and up, so the host has exactly those
+// slots. It is idempotent: existing interfaces are verified, warden's own
+// rules reloaded. It refuses to run while any slot is in use, since the reload would leave
 // that slot's VMs unfiltered.
 func RunSetup(out io.Writer, opts SetupOptions) error {
 	return runSetup(realHost{}, out, opts)

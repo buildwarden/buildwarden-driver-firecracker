@@ -62,6 +62,11 @@ sudo warden setup --driver firecracker            # 16 slots
 sudo warden setup --driver firecracker --slots 64 # up to 256
 ```
 
+`--slots N` leaves exactly N slots: setup deletes the interfaces of any slot
+numbered N or up that it finds, so a smaller count shrinks the host's slots,
+and prints how many it removed. A slot it left would keep its interfaces
+without its rules, and builds would still take it.
+
 Each slot `i` is a bridge `wfc<i>b` with no address joining two TAPs (the
 relay's build NIC `wfc<i>r` and the build VM's `wfc<i>g`), plus the relay's
 upstream TAP `wfc<i>u` on a /30 in `100.64.88.0/22`. The TAPs belong to the
@@ -131,9 +136,10 @@ ExecStart=/usr/local/bin/warden setup --driver firecracker --slots 16
 WantedBy=multi-user.target
 ```
 
-To remove the slots, delete the interfaces (`ip link del wfc<i>b`, and the
-same for each TAP), `nft delete table bridge warden_fc`, and remove the
-`WARDEN-FC-*` chains and the jumps into them. warden has no command for it.
+To remove some of the slots, re-run setup with the count to keep. To remove
+them all, delete the interfaces (`ip link del wfc<i>b`, and the same for each
+TAP), `nft delete table bridge warden_fc`, and remove the `WARDEN-FC-*` chains
+and the jumps into them. warden has no command for it.
 
 `warden doctor --driver firecracker` checks all of the above, with one line
 for each part of the build link over every slot you own:

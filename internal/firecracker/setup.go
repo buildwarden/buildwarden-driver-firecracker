@@ -183,9 +183,11 @@ func setup(h host, out io.Writer, opts SetupOptions) error {
 		return err
 	}
 	defer release()
+	extra, extraLinks := slotsFrom(h, n)
 	created, verified, err := runSteps(h, setupSteps(setupParams{
 		slots: n, user: o.name, uid: o.uid, uplink: up, uplinkMTU: mtu,
 		addrOK: upstreamAddrsOK(h, n), repair: slotRepairs(h, n, o.uid),
+		remove: extraLinks,
 	}))
 	if err != nil {
 		return err
@@ -193,6 +195,7 @@ func setup(h host, out io.Writer, opts SetupOptions) error {
 	fmt.Fprintf(out, "firecracker: %d slot(s) for %s (uid %d), uplink %s (mtu %d)\n",
 		n, o.name, o.uid, up, mtu)
 	fmt.Fprintf(out, "  interfaces created: %d, verified: %d\n", len(created), len(verified))
+	fmt.Fprintf(out, "  slots numbered %d and up removed: %d\n", n, len(extra))
 	fmt.Fprintf(out, "  bridge table %s and the %s chains (re)loaded; net.ipv4.ip_forward=1\n",
 		nftTable, "WARDEN-FC")
 	fmt.Fprintln(out,
@@ -227,7 +230,7 @@ func quiesceSlots(h host, o owner, n int) (release func(), err error) {
 	var busy []string
 	for i := 0; i < MaxSlots; i++ {
 		s := Slot(i)
-		made := h.exists("/sys/class/net/" + s.UpstreamTap())
+		made := len(slotLinksFound(h, s)) > 0
 		if !made && i >= n {
 			continue
 		}
@@ -254,6 +257,32 @@ func quiesceSlots(h host, o owner, n int) (release func(), err error) {
 			strings.Join(busy, ", "))
 	}
 	return release, nil
+}
+
+// slotsFrom finds the slots numbered n and up that have any interface, and
+// those interfaces in slot order, which setup deletes so that the host has
+// exactly the n slots it makes: a slot it left would keep its interfaces
+// without its rules, and builds would still take it.
+func slotsFrom(h host, n int) (slots []Slot, links []string) {
+	for i := n; i < MaxSlots; i++ {
+		found := slotLinksFound(h, Slot(i))
+		if len(found) > 0 {
+			slots = append(slots, Slot(i))
+			links = append(links, found...)
+		}
+	}
+	return slots, links
+}
+
+// slotLinksFound is those of s's interfaces that exist.
+func slotLinksFound(h host, s Slot) []string {
+	var out []string
+	for _, l := range []string{s.Bridge(), s.RelayTap(), s.GuestTap(), s.UpstreamTap()} {
+		if h.exists(netDir + l) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // tapAttached reports whether a VMM has one of s's TAPs open.
