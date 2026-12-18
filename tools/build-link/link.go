@@ -243,7 +243,8 @@ func (p *prog) caseLink(way string) {
 			strings.Join(missing, ", "))
 	}
 	p.result("1", way+": the relay answers (HTTPS, HTTP, a name, an artifact; the "+
-		"ledger verifies)", ok, why)
+		"ledger verifies and records the fetches and the artifact, and records no "+
+		"name lookups)", ok, why)
 	ok, why = judgeAll(link, b)
 	if sok, swhy := judgeSweep(b.result); !sok {
 		ok, why = false, joinWhy(why, swhy)

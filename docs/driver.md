@@ -271,8 +271,8 @@ dist/build-link` on a host with at least two slots and none in use. It runs
 builds and `warden doctor` as the user who ran sudo, breaks each part for
 real as root one at a time and restores it, and ends by re-running setup and
 `sudo warden doctor`, which must find the host sound. It prints one line per
-case and one for the end, with the evidence under `dist/build-link/<UTC
-time>/` (`-out` sets it).
+case and one for the end, with the evidence under
+`dist/build-link-evidence/<UTC time>/` (`-out` sets it).
 
 ## Upstream DNS
 

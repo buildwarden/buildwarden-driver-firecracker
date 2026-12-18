@@ -33,7 +33,7 @@ func main() {
 		}
 	}
 	out := flag.String("out", "", "the evidence directory (default "+
-		"dist/build-link/<UTC time>/)")
+		defaultOut+"/<UTC time>/)")
 	flag.Parse()
 	p, err := start(*out)
 	if err != nil {
@@ -62,6 +62,8 @@ type prog struct {
 	seq                int
 	summary            io.Writer
 	failed, notRun     bool
+	// made lists the directories evidenceDir made above the evidence.
+	made []string
 	// undo restores what the case in progress broke, last first.
 	undo []func()
 }
@@ -103,16 +105,8 @@ func start(out string) (*prog, error) {
 			"stop VMs left by --keep-vms (warden clean --driver firecracker)",
 			strings.Join(busy, ", "))
 	}
-	if out == "" {
-		now := time.Now().UTC().Format("20060102T150405Z")
-		out = filepath.Join("dist", "build-link", now)
-	}
-	abs, err := filepath.Abs(out)
-	if err != nil {
-		return nil, err
-	}
-	p.out = abs
-	if err := os.MkdirAll(p.out, 0o755); err != nil {
+	var err error
+	if p.out, p.made, err = evidenceDir(out, time.Now()); err != nil {
 		return nil, err
 	}
 	f, err := os.Create(filepath.Join(p.out, "results.txt"))
@@ -121,6 +115,36 @@ func start(out string) (*prog, error) {
 	}
 	p.summary = io.MultiWriter(os.Stdout, f)
 	return p, nil
+}
+
+// defaultOut is where the evidence goes without -out, one directory per run
+// named by its UTC start time. It is beside the binary dist/build-link, which
+// is a file and cannot hold it.
+const defaultOut = "dist/build-link-evidence"
+
+// evidenceDir makes the evidence directory out, or defaultOut/<now in UTC>
+// when out is empty, and returns its absolute path and the directories it
+// made above it, outermost first.
+func evidenceDir(out string, now time.Time) (string, []string, error) {
+	if out == "" {
+		out = filepath.Join(filepath.FromSlash(defaultOut),
+			now.UTC().Format("20060102T150405Z"))
+	}
+	abs, err := filepath.Abs(out)
+	if err != nil {
+		return "", nil, err
+	}
+	var made []string
+	for dir := filepath.Dir(abs); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Stat(dir); err == nil {
+			break
+		}
+		made = append([]string{dir}, made...)
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", nil, fmt.Errorf("the evidence directory cannot be made: %w", err)
+	}
+	return abs, made, nil
 }
 
 // run runs every case.
@@ -202,8 +226,12 @@ func endWhy(setup, doctor int) string {
 	return strings.Join(bad, "; ") + ": see its evidence"
 }
 
-// finish gives the evidence to the build user and returns the exit code.
+// finish gives the evidence, and the directories made for it, to the build
+// user and returns the exit code.
 func (p *prog) finish() int {
+	for _, dir := range p.made {
+		_ = os.Lchown(dir, p.uid, p.gid)
+	}
 	_ = filepath.Walk(p.out, func(path string, _ os.FileInfo, err error) error {
 		if err == nil {
 			_ = os.Lchown(path, p.uid, p.gid)
