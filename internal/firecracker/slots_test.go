@@ -331,6 +331,70 @@ func TestSetupHoldsSlotLocks(t *testing.T) {
 	}
 }
 
+// TestSetupRemovesSlotsBeyond checks that setup --slots N leaves exactly N
+// slots: it deletes every interface of the slots numbered N and up that it
+// finds, a slot with only some of them too, under their locks and after the
+// rules are flushed, and says how many slots it removed (q3).
+func TestSetupRemovesSlotsBeyond(t *testing.T) {
+	h := postureHost().withSlots(4, 1000)
+	h.files[netDir+"wfc2b"] = ""
+	h.files[netDir+"wfc5b"] = "" // a slot setup left half made
+	var out bytes.Buffer
+	if err := setup(h, &out, SetupOptions{Slots: 2}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"wfc2b", "wfc2r", "wfc2g", "wfc2u", "wfc3r", "wfc3g", "wfc3u", "wfc5b"}
+	var deleted []string
+	flushed := false
+	for _, l := range h.ran {
+		if l == "nft delete table bridge "+nftTable {
+			flushed = true
+		}
+		if name, ok := strings.CutPrefix(l, "ip link del "); ok {
+			if !flushed {
+				t.Fatalf("setup deleted %s before flushing the rules", name)
+			}
+			deleted = append(deleted, name)
+		}
+	}
+	if !slices.Equal(deleted, want) {
+		t.Fatalf("setup deleted %v, want %v", deleted, want)
+	}
+	for _, s := range []Slot{2, 3, 5} {
+		if !slices.Contains(h.locked, slotLockPath(s)) {
+			t.Errorf("setup deleted slot %d without holding its lock", s)
+		}
+	}
+	if ranContains(h, "wfc2r oifname") || ranContains(h, "-i wfc3b") {
+		t.Fatalf("setup made rules for a slot it removed:\n%s", strings.Join(h.ran, "\n"))
+	}
+	if !strings.Contains(out.String(), "slots numbered 2 and up removed: 3\n") {
+		t.Fatalf("setup printed %q", out.String())
+	}
+
+	// A slot setup would remove is in use: setup refuses and deletes nothing.
+	h = postureHost().withSlots(4, 1000)
+	h.files[netDir+"wfc3g/carrier"] = "1\n"
+	err := setup(h, &bytes.Buffer{}, SetupOptions{Slots: 2})
+	if err == nil || !strings.Contains(err.Error(), "slot(s) 3 are in use") {
+		t.Fatalf("setup = %v, want slot 3 in use", err)
+	}
+	if ranContains(h, "ip link del") {
+		t.Fatalf("refused setup deleted an interface:\n%s", strings.Join(h.ran, "\n"))
+	}
+
+	// With no slot beyond N, setup says it removed none.
+	h = postureHost().withSlots(2, 1000)
+	out.Reset()
+	if err := setup(h, &out, SetupOptions{Slots: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if ranContains(h, "ip link del") ||
+		!strings.Contains(out.String(), "slots numbered 2 and up removed: 0\n") {
+		t.Fatalf("setup ran:\n%s\nprinted %q", strings.Join(h.ran, "\n"), out.String())
+	}
+}
+
 // TestSetupKeepsUpstreamAddr checks that a re-run leaves an upstream TAP's
 // correct address alone (flushing it would break a claim tunnel) and fixes a
 // wrong one.

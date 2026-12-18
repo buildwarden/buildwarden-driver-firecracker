@@ -40,6 +40,15 @@ func (realHost) output(args []string) (string, error) {
 
 func (realHost) readFile(path string) ([]byte, error) { return os.ReadFile(path) }
 
+func (realHost) readDir(path string) ([]string, error) {
+	entries, err := os.ReadDir(path)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names, err
+}
+
 func (realHost) readlink(path string) (string, error) { return os.Readlink(path) }
 
 func (realHost) exists(path string) bool {

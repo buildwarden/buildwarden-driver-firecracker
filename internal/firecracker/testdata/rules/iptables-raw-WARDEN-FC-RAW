@@ -1,0 +1,3 @@
+-N WARDEN-FC-RAW
+-A WARDEN-FC-RAW -i wfc0b -j CT --zone 1
+-A WARDEN-FC-RAW -i wfc1b -j CT --zone 2

@@ -4,9 +4,13 @@ package firecracker
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,6 +139,99 @@ func TestReapSlot(t *testing.T) {
 	}
 	if _, err := os.Stat(pidFilePath(slot)); err != nil {
 		t.Error("the held slot's pid file was removed")
+	}
+	assertGone(t, dirs)
+}
+
+// leaderExitsEnv makes the test binary, at its start, a process whose main
+// thread exits once its stdin closes while another thread runs on: what a
+// VMM killed with a large guest is for seconds, its executable unreadable
+// and its files, the slot's TAPs among them, still open.
+const leaderExitsEnv = "FIRECRACKER_TEST_LEADER_EXITS"
+
+func init() {
+	if os.Getenv(leaderExitsEnv) == "" {
+		return
+	}
+	// init runs on the main thread; the runtime's other threads (sysmon at
+	// least) keep the process running once it exits.
+	runtime.LockOSThread()
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
+}
+
+// exitingChild starts a process whose main thread has exited while another
+// runs on, and returns it as a pid file records it and a channel closed once
+// it has exited.
+func exitingChild(t *testing.T) (process, <-chan struct{}) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self)
+	cmd.Env = append(os.Environ(), leaderExitsEnv+"=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
+	rec, err := processRecord(cmd.Process.Pid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin.Close()
+	stat := "/proc/" + strconv.Itoa(rec.pid) + "/stat"
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b, err := os.ReadFile(stat)
+		if err == nil && procState(string(b)) == "Z" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the child's main thread did not exit: %q, %v", b, err)
+		}
+	}
+	return process{PID: rec.pid, Started: rec.start, Executable: rec.exe}, done
+}
+
+// TestReapWaitsForExitingVMM checks that a VMM whose executable is gone
+// while a thread of it runs on counts as present, so reap kills it and
+// waits for it, rather than leave it holding the slot's TAPs for the next
+// build to find held.
+func TestReapWaitsForExitingVMM(t *testing.T) {
+	isolateCache(t)
+	slot := Slot(4)
+	vmm, done := exitingChild(t)
+	if _, err := os.Readlink("/proc/" + strconv.Itoa(vmm.PID) + "/exe"); err == nil {
+		t.Fatal("the exiting child's executable can still be read")
+	}
+	if ok, err := processMatches(vmm); !ok || err != nil {
+		t.Fatalf("processMatches(exiting child) = %v, %v; want present", ok, err)
+	}
+	if live := liveVMMs([]vmmRecord{{pid: vmm.PID, start: vmm.Started,
+		exe: vmm.Executable}}, realHost{}); len(live) != 1 {
+		t.Fatalf("liveVMMs = %+v; want the exiting child", live)
+	}
+	if err := os.MkdirAll(driver.LockDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pids := formatPidFile([]vmmRecord{{pid: vmm.PID, start: vmm.Started,
+		exe: vmm.Executable}})
+	if err := os.WriteFile(pidFilePath(slot), []byte(pids), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateFile, dirs := deadBuild(t, process{}, &slot)
+	var w bytes.Buffer
+	if n, err := reapBuild(hostProcesses, &w, reapID, stateFile); err != nil || n != 3 {
+		t.Fatalf("reap = %d, %v:\n%s", n, err, w.String())
+	}
+	if !exited(done) {
+		t.Fatal("reap left the exiting VMM running")
 	}
 	assertGone(t, dirs)
 }

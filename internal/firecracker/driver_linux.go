@@ -24,14 +24,18 @@ func hostSupported() error {
 }
 
 // Preflight is the firecracker driver's probe: the checks it makes before it
-// creates anything, which Run makes again.
+// creates anything, which Run makes again, and of the build link what is no
+// slot's (net.ipv4.ip_forward), since a probe takes no slot (DRV-82).
 func (d *Driver) Preflight(req *driver.BuildRequest) error {
-	_, err := buildPreflight(req)
-	return err
+	if _, err := buildPreflight(req); err != nil {
+		return err
+	}
+	return checkForwarding(realHost{})
 }
 
 // Run is the firecracker driver's run of one build
-// (specs/driver-contract/v1.md, The build): it takes a network slot, boots
+// (specs/driver-contract/v1.md, The build): it takes a network slot, checks
+// its build link, boots
 // the relay VM and reports it through host, and once warden has claimed it
 // boots the build VM whose only NIC is on the slot's bridge. It reports
 // either VM's exit as exited, and stops both when host.Wait returns, unless
@@ -48,6 +52,11 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 		return nil, err
 	}
 	defer end()
+	// The build link of the slot taken, before anything is staged or boots
+	// (DRV-82); a refusal releases the slot and the work directory.
+	if err := checkBuildLink(realHost{}, slot, os.Geteuid(), len(pre.slots)); err != nil {
+		return nil, err
+	}
 
 	st, err := d.stage(req, pre, workDir, buildID)
 	if err != nil {

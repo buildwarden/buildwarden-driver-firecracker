@@ -16,9 +16,10 @@ import (
 
 // RunSetup is `warden setup --driver firecracker`: as root, once per boot,
 // it makes opts.Slots network slots owned by the user who ran sudo, with the
-// bridge table and WARDEN-FC rules that isolate them (Decision 4). It is
-// idempotent: existing interfaces are verified, warden's own rules reloaded.
-// It refuses to run while any slot is in use, since the reload would leave
+// bridge table and WARDEN-FC rules that isolate them (Decision 4), and
+// deletes the slots numbered opts.Slots and up, so the host has exactly those
+// slots. It is idempotent: existing interfaces are verified, warden's own
+// rules reloaded. It refuses to run while any slot is in use, since the reload would leave
 // that slot's VMs unfiltered.
 func RunSetup(out io.Writer, opts SetupOptions) error {
 	return runSetup(realHost{}, out, opts)
@@ -98,16 +99,12 @@ func doctor(h host, out io.Writer, local func(net.IP) bool, link buildlink.Link,
 	r.warn("disk-image builds (qemu-img, genisoimage)", checkDiskTools(h))
 	slots, err := checkSlots(h)
 	r.check("network slots owned by this user: "+fmtSlots(slots), err)
-	if len(slots) > 0 {
-		r.check("slot sysctls", checkSysctls(h, slots))
-	}
-	if h.euid() == 0 {
-		r.check("bridge table and WARDEN-FC rules", checkRules(h))
+	root := h.euid() == 0
+	r.buildLink(h, slots, slotUID(h), root)
+	if root {
 		r.check("host firewall posture", checkPosture(h))
 	} else {
-		r.check("firewalld", checkFirewalld(h))
-		fmt.Fprintln(out, "skip  rules and FORWARD policy (reading them needs root: "+
-			"sudo warden doctor --driver firecracker)")
+		r.skip("host firewall posture", "reading it needs root: "+rootDoctor)
 	}
 	dns, source, err := relayResolvers(h.readFile, local, link, vmDNS)
 	what := "upstream DNS for the relay (from " + source + ")"
@@ -126,91 +123,97 @@ func doctor(h host, out io.Writer, local func(net.IP) bool, link buildlink.Link,
 	return r.blocked
 }
 
-func checkFirewalld(h host) error {
-	if h.run([]string{"systemctl", "is-active", "-q", "firewalld"}) == nil {
-		return driver.Fixable(firewalldFix, "firewalld is running")
-	}
-	return nil
+// rootDoctor is the privilege doctor needs to check every part (DRV-82).
+const rootDoctor = "sudo warden doctor --driver firecracker"
+
+// skip reports a check doctor could not make, never as sound.
+func (r *report) skip(what, why string) {
+	fmt.Fprintf(r.w, "skip  %s (%s)\n", what, why)
 }
 
-// sysctlWant is one per-slot sysctl as setup sets it.
-func sysctlWants(slots []Slot) map[string]string {
-	want := map[string]string{"net/ipv4/ip_forward": "1"}
+// part reports one part of the build link over slots: sound, or the first
+// unsound slot's problem and how many more slots are unsound.
+func (r *report) part(name string, slots []Slot, check func(Slot) *problem) {
+	var first *problem
+	var at Slot
+	n := 0
 	for _, s := range slots {
-		b, u := s.Bridge(), s.UpstreamTap()
-		want["net/ipv4/conf/"+b+"/rp_filter"] = "1"
-		want["net/ipv4/conf/"+u+"/rp_filter"] = "1"
-		want["net/ipv4/conf/"+b+"/arp_ignore"] = "8"
-		for _, l := range []string{b, s.RelayTap(), s.GuestTap(), u} {
-			want["net/ipv6/conf/"+l+"/disable_ipv6"] = "1"
+		if p := check(s); p != nil {
+			if first == nil {
+				first, at = p, s
+			}
+			n++
 		}
 	}
-	return want
+	if first == nil {
+		r.check("build link: "+name, nil)
+		return
+	}
+	what := fmt.Sprintf("slot %d: %s", at, first.what)
+	if n > 1 {
+		what += fmt.Sprintf(" (and %d more slot(s))", n-1)
+	}
+	r.check("build link: "+name, driver.Fixable(first.fix, "%s", what))
 }
 
-func checkSysctls(h host, slots []Slot) error {
-	var bad []string
-	for key, v := range sysctlWants(slots) {
-		b, err := h.readFile("/proc/sys/" + key)
-		if err != nil || strings.TrimSpace(string(b)) != v {
-			bad = append(bad, strings.ReplaceAll(key, "/", "."))
+// buildLink reports each part of the build link over the slots owned by
+// uid, the user builds run as (DRV-82); as root also slot rules. A TAP held
+// by a process is no part here: it is unsound only at a build's start, and a
+// running build holds its own.
+func (r *report) buildLink(h host, slots []Slot, uid int, root bool) {
+	parts := []string{partInterfaces, partSysctls, partAddresses, partFirewalld,
+		partRules}
+	if len(slots) == 0 {
+		for _, p := range parts {
+			r.skip("build link: "+p, "no slots to check")
 		}
+		return
 	}
-	if len(bad) > 0 {
-		return driver.Fixable(setupFix, "%d sysctl(s) not as setup sets them, e.g. %s",
-			len(bad), minString(bad))
+	r.part(partInterfaces, slots, func(s Slot) *problem {
+		return checkInterfaces(h, s, uid, false)
+	})
+	r.part(partSysctls, slots, func(s Slot) *problem {
+		return checkSysctls(h, slotSysctls(s))
+	})
+	if addrs, err := interfaceAddrs(h); err != nil {
+		r.check("build link: "+partAddresses, err)
+	} else {
+		r.part(partAddresses, slots, func(s Slot) *problem {
+			return checkAddresses(s, addrs)
+		})
 	}
-	return nil
+	r.firewalld(h, slots, root)
+	if root {
+		r.check("build link: "+partRules, checkRules(h))
+	} else {
+		r.skip("build link: "+partRules, "reading them needs root: "+rootDoctor)
+	}
 }
 
-func minString(ss []string) string {
-	m := ss[0]
-	for _, s := range ss[1:] {
-		if s < m {
-			m = s
+// firewalld reports part firewalld: sound when firewalld is not running;
+// skipped when it refuses a user its zones; as root, unsound then. Any other
+// failure to tell a TAP's zone is that slot unsound (checkFirewalld).
+func (r *report) firewalld(h host, slots []Slot, root bool) {
+	what := "build link: " + partFirewalld
+	if !firewalldRunning(h) {
+		r.check(what, nil)
+		return
+	}
+	probs := map[Slot]*problem{}
+	for _, s := range slots {
+		p, err := checkFirewalld(h, s, len(slots))
+		if err != nil && root {
+			r.check(what, err)
+			return
 		}
-	}
-	return m
-}
-
-// ruleJumps are the jumps setup inserts first in each hooked chain.
-var ruleJumps = []struct {
-	cmd   func(...string) []string
-	table string
-	hook  string
-	chain string
-}{
-	{ipt, "filter", "INPUT", chainIn}, {ipt, "filter", "FORWARD", chainFwd},
-	{ipt, "filter", "OUTPUT", chainOut}, {ipt, "raw", "PREROUTING", chainRaw},
-	{ipt, "nat", "POSTROUTING", chainNAT},
-	{ip6t, "filter", "INPUT", chainIPv6}, {ip6t, "filter", "FORWARD", chainIPv6},
-	{ip6t, "filter", "OUTPUT", chainIPv6},
-}
-
-// checkRules checks (as root) that the bridge table exists and each WARDEN-FC
-// jump is the first rule of its chain.
-func checkRules(h host) error {
-	if err := h.run([]string{"nft", "list", "table", "bridge", nftTable}); err != nil {
-		return driver.Fixable(setupFix, "the nft bridge table %s is missing", nftTable)
-	}
-	for _, j := range ruleJumps {
-		out, err := h.output(j.cmd("-t", j.table, "-S", j.hook))
-		if err != nil || firstRule(out) != "-A "+j.hook+" -j "+j.chain {
-			return driver.Fixable(setupFix, "%s is not the first rule of %s %s",
-				j.chain, j.table, j.hook)
+		if err != nil {
+			r.skip(what, "firewalld does not let this user read its zones: "+
+				rootDoctor)
+			return
 		}
+		probs[s] = p
 	}
-	return nil
-}
-
-// firstRule is the first -A line of `iptables -S <chain>`.
-func firstRule(out string) string {
-	for _, l := range strings.Split(out, "\n") {
-		if l = strings.TrimSpace(l); strings.HasPrefix(l, "-A ") {
-			return l
-		}
-	}
-	return ""
+	r.part(partFirewalld, slots, func(s Slot) *problem { return probs[s] })
 }
 
 func checkReflink(h host) error {
@@ -277,7 +280,7 @@ func checkOrphans(h host, slots []Slot) error {
 		if err != nil {
 			continue
 		}
-		for _, v := range liveVMMs(parsePidFile(string(b)), h.readFile, h.readlink) {
+		for _, v := range liveVMMs(parsePidFile(string(b)), h) {
 			what := fmt.Sprintf("slot %d pid %d", s, v.pid)
 			if v.keep {
 				what += " (--keep-vms)"

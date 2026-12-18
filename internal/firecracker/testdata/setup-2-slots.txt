@@ -39,6 +39,10 @@ unless ip link show wfc0u: ip tuntap add dev wfc0u mode tap user jeff
 sysctl -qw net.ipv6.conf.wfc0u.disable_ipv6=1
 ip link set wfc0r master wfc0b
 ip link set wfc0g master wfc0b
+ip addr flush dev wfc0b
+ip addr flush dev wfc0r
+ip addr flush dev wfc0g
+ip link set wfc0u nomaster
 ip addr flush dev wfc0u
 ip addr add 100.64.88.1/30 dev wfc0u
 sysctl -qw net.ipv4.conf.wfc0b.rp_filter=1 net.ipv4.conf.wfc0u.rp_filter=1 net.ipv4.conf.wfc0b.arp_ignore=8
@@ -68,6 +72,10 @@ unless ip link show wfc1u: ip tuntap add dev wfc1u mode tap user jeff
 sysctl -qw net.ipv6.conf.wfc1u.disable_ipv6=1
 ip link set wfc1r master wfc1b
 ip link set wfc1g master wfc1b
+ip addr flush dev wfc1b
+ip addr flush dev wfc1r
+ip addr flush dev wfc1g
+ip link set wfc1u nomaster
 ip addr flush dev wfc1u
 ip addr add 100.64.88.5/30 dev wfc1u
 sysctl -qw net.ipv4.conf.wfc1b.rp_filter=1 net.ipv4.conf.wfc1u.rp_filter=1 net.ipv4.conf.wfc1b.arp_ignore=8

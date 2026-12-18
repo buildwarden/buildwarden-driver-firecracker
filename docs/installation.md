@@ -32,6 +32,7 @@ Building needs Go (the version `go.mod` names), and the boot assets need
 make build                                        # dist/: the driver, warden, guest binaries
 make assets                                       # dist/: kernel and both initramfs images
 sudo dist/warden setup --driver firecracker       # network slots (each boot)
+sudo dist/warden doctor --driver firecracker      # every part of the build link
 dist/warden doctor --driver firecracker
 dist/warden driver list                           # firecracker: beside warden
 ```
@@ -43,9 +44,11 @@ the same lookup holds, so `sudo dist/warden setup` runs the same driver.
 
 The slots do not survive a reboot; the [driver's guide](driver.md#setup)
 shows a systemd unit that re-creates them at boot. Setup refuses, with the
-fix, when the host's `FORWARD` policy is `ACCEPT` or firewalld is running,
-and while any slot is in use by a build or by VMs a `--keep-vms` build left
-running.
+fix, when the host's `FORWARD` policy is `ACCEPT`, when firewalld is running
+and does not put the slots' upstream TAPs in its trusted zone, and while any
+slot is in use by a build or by VMs a `--keep-vms` build left running. Run
+`sudo dist/warden doctor --driver firecracker` too: only root checks every
+part of the [build link](driver.md#the-build-link).
 
 Optionally cache the default disk image before the first build, so that
 build does not pay for the download and conversion:

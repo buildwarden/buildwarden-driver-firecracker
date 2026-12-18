@@ -194,7 +194,9 @@ func reapBuildDirs(w io.Writer, id, root string) (int, error) {
 	return removed, nil
 }
 
-// killAndWait sends p SIGKILL and waits up to reapWait for it to be gone.
+// killAndWait sends p SIGKILL and waits up to reapWait for it to be gone
+// (matches false): a VMM still exiting holds its slot's TAPs, which the next
+// build on the slot would find held.
 func killAndWait(ps processes, p process) error {
 	if err := ps.kill(p.PID); err != nil {
 		return driver.Fixable("run warden clean as the user who ran the build, or "+

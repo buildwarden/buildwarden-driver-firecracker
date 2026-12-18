@@ -36,7 +36,7 @@ func TestProcessRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if live := liveVMMs([]vmmRecord{rec}, os.ReadFile, os.Readlink); len(live) != 1 ||
+	if live := liveVMMs([]vmmRecord{rec}, realHost{}); len(live) != 1 ||
 		!live[0].keep {
 		t.Fatalf("this process's record %+v is not live", rec)
 	}
