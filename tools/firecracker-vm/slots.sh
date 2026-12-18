@@ -12,7 +12,10 @@
 #
 # The TAPs belong to the user who ran sudo (SUDO_USER); run directly as root,
 # pass --user. Host posture is the operator's: a filter FORWARD policy of
-# ACCEPT or a running firewalld makes `up` refuse and print the fix (a11).
+# ACCEPT, or a running firewalld that does not put an upstream TAP in its
+# trusted zone, makes `up` refuse and print the fix (a11). Like setup, `up`
+# makes each slot exactly as the build link's parts state (the driver's
+# guide, "The build link").
 #
 # Usage: warden-fc-slots up [N] [--user U]   (N slots, 1-256, default 16)
 #        warden-fc-slots down
@@ -108,8 +111,14 @@ posture() {
 		command -v "$c" >/dev/null || die "$c is missing"
 	done
 	if command -v systemctl >/dev/null && systemctl is-active -q firewalld 2>/dev/null; then
-		die "firewalld is running; put the upstream TAPs in the trusted zone first:
-    firewall-cmd --permanent --zone=trusted --add-interface=wfc+u && firewall-cmd --reload"
+		i=0
+		while [ "$i" -lt "$slots" ]; do
+			zone="$(firewall-cmd --get-zone-of-interface="wfc${i}u" 2>/dev/null || true)"
+			[ "$zone" = trusted ] || die "firewalld puts wfc${i}u in zone ${zone:-none}, not trusted;
+put the upstream TAPs in its trusted zone one by one, then re-run up:
+    for i in \$(seq 0 $((slots - 1))); do firewall-cmd --permanent --zone=trusted --add-interface=wfc\${i}u; done && firewall-cmd --reload"
+			i=$((i + 1))
+		done
 	fi
 	if ipt -S FORWARD | grep -qx -- '-P FORWARD ACCEPT'; then
 		die "the filter FORWARD policy is ACCEPT, so enabling ip_forward would route
@@ -146,6 +155,11 @@ stop VMs left by --keep-vms (warden clean --driver firecracker), then retry"
 }
 
 tap() {
+	# A TAP another user owns, or that is no TAP, is made again.
+	if ip link show "$1" >/dev/null 2>&1 &&
+		[ "$(cat "/sys/class/net/$1/owner" 2>/dev/null)" != "$uid" ]; then
+		ip link del "$1"
+	fi
 	ip link show "$1" >/dev/null 2>&1 || ip tuntap add dev "$1" mode tap user "$user"
 	sysctl -qw "net.ipv6.conf.$1.disable_ipv6=1"
 }
@@ -182,6 +196,9 @@ up() {
 		b="wfc${i}b" r="wfc${i}r" g="wfc${i}g" u="wfc${i}u"
 		host="$(addr "$i" 1)" relay="$(addr "$i" 2)"
 
+		if ip link show "$b" >/dev/null 2>&1 && [ ! -d "/sys/class/net/$b/bridge" ]; then
+			ip link del "$b"
+		fi
 		ip link show "$b" >/dev/null 2>&1 || ip link add "$b" type bridge
 		sysctl -qw "net.ipv6.conf.$b.disable_ipv6=1"
 		tap "$r"
@@ -189,6 +206,14 @@ up() {
 		tap "$u"
 		ip link set "$r" master "$b"
 		ip link set "$g" master "$b"
+		# Only the slot's two TAPs are the bridge's ports, only the upstream
+		# TAP holds an address, and it is no bridge's port.
+		for p in /sys/class/net/"$b"/brif/*; do
+			p="$(basename "$p")"
+			[ "$p" = "$r" ] || [ "$p" = "$g" ] || [ "$p" = "*" ] || ip link set "$p" nomaster
+		done
+		for l in "$b" "$r" "$g"; do ip addr flush dev "$l"; done
+		ip link set "$u" nomaster
 		# Re-addressing a correct TAP would break a claim tunnel.
 		if [ "$(ip -o -4 addr show dev "$u" | awk '{ print $4 }')" != "$host/30" ]; then
 			ip addr flush dev "$u"

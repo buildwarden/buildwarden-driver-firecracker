@@ -29,6 +29,7 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 | The binary's `main` | [`cmd/warden-driver-firecracker/`](cmd/warden-driver-firecracker/) |
 | The driver: its commands for the kit, run, reap, doctor, setup, images, clean | [`internal/firecracker/`](internal/firecracker/); `command.go` maps the contract's commands |
 | The guest kernel and the direct-boot initramfs | [`tools/firecracker-vm/`](tools/firecracker-vm/), built by `make assets` |
+| The native proof of the build link (DRV-83) | [`tools/build-link/`](tools/build-link/), built by `make build-link` |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
 | The kit, `warden`, the Go relay, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
 
@@ -72,8 +73,17 @@ How `linux-kvm` validates, from this repository at the pushed head, after
    (the linked copy) on the same host: they differ only by the binary's own
    changes (the driver list's line, doctor's final `ok`, the kit's error
    prefix, clean's reaping of dead builds, the fix texts naming `make
-   assets`, the bug URL, and `image list` printing firecracker's line
-   before the linked drivers' while any of them has a cached image).
+   assets`, the bug URL, `image list` printing firecracker's line
+   before the linked drivers' while any of them has a cached image, and
+   the build link: the per-build check, doctor's `build link:` lines and
+   host firewall posture line, setup's repair of a slot and its firewalld
+   check).
+6. The build link (DRV-83 cases 1 to 4): `make build-link`, then `sudo
+   dist/build-link`, on at least two slots with none in use and firewalld
+   installed on the host (it need not run) for its firewalld case. Each case
+   runs a disk-image (`FROM ubuntu:24.04`) and a direct-boot build. Its
+   lines and its evidence directory are the step's evidence; a case it
+   reports `not run` gives the step back with the reason.
 
 ## Working here
 
