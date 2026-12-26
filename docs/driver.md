@@ -4,7 +4,7 @@
 
 The Firecracker driver runs each build in a Firecracker microVM, for Linux
 hosts running many builds at once. It uses the QEMU driver's two-VM
-topology: an Alpine relay VM, booted from the same relay initramfs and init,
+topology: a relay VM, the minimal Linux VM of a [relay release](#the-relay),
 and a Linux build VM whose only network interface is on a per-slot host
 bridge whose only other port is the relay. Each VM is one `firecracker`
 process with no API socket, no vsock, no MMDS and stdin `/dev/null`. Its
@@ -27,30 +27,99 @@ frozen; `warden driver list` shows which runs
 - For disk-image builds: `qemu-img` (`qemu-utils`) and `genisoimage` or
   `mkisofs`
 - An upstream DNS server that is not on the host itself (see below)
+- `warden` 0.7.0-dev.8 or later, which knows the relay's keys; `make build`
+  builds the one at the kit pin
+- Memory for both VMs of each build that runs at once: by default 4096 MiB
+  for the build VM and 512 MiB for [the relay's](#the-relay), which was 256
+  before the driver ran a relay release. With 16 slots busy the relays alone
+  can use up to 8 GiB
 
 arm64 hosts are not supported yet.
 
 ## Boot assets
 
-Both VMs boot one pinned guest kernel (Linux 6.1 LTS with every feature
-built in), and the driver needs two initramfs images. Build them once, in
+The build VM boots a pinned guest kernel (Linux 6.1 LTS with every feature
+built in) and, for a direct-boot build, a small initramfs. Build them once, in
 this repository:
 
 ```sh
 make assets
 ```
 
-It builds the kernel (`tools/firecracker-vm/build-kernel.sh`), the relay's
-x86_64 base initramfs from buildwarden's `tools/relay-vm` at the kit pin
-(the version `go.mod` requires), and the direct-boot initramfs
-(`tools/firecracker-vm/build-initramfs.sh`), and puts them in `dist/` beside
-`warden-driver-firecracker`: `firecracker-vmlinux`,
-`firecracker-relay-initramfs.cpio.gz` and
-`firecracker-build-initramfs.cpio.gz`, with the launcher's link-channel
-stamp as `firecracker-build-initramfs.cpio.gz.link-channel`. The driver
-finds them beside its own executable; keep the four files with it when you
-move it. The guest binaries it stages, `warden-relay-linux-amd64` and
-`warden-io-linux-amd64`, are found the same way; `make build` writes them.
+It builds the kernel (`tools/firecracker-vm/build-kernel.sh`) and the
+direct-boot initramfs (`tools/firecracker-vm/build-initramfs.sh`), and puts
+them in `dist/` beside `warden-driver-firecracker`: `firecracker-vmlinux` and
+`firecracker-build-initramfs.cpio.gz`, with the launcher's link-channel stamp
+as `firecracker-build-initramfs.cpio.gz.link-channel`. The driver finds them
+beside its own executable only; keep the three files with it when you move
+it. The guest binary it stages, `warden-io-linux-amd64`, is found beside it
+too; `make build` writes it. There is nothing to build for the relay: the
+driver takes [a release of it](#the-relay).
+
+## The relay
+
+The relay VM is the `linux-vm/v1` entry of a
+[buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release,
+for x86_64: a kernel and an initramfs whose one service is the relay, which
+Firecracker boots unchanged. The driver runs one release unless you name
+another, `v1.0.0-dev.1`, which it downloads once into `~/.cache/warden` and
+says so:
+
+```
+[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
+```
+
+These keys, in `[driver.firecracker]` for this driver alone or in `[driver]`
+for every driver that reads them, choose the relay and the size of its VM
+([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)
+has what each accepts):
+
+| Key | Default | Accepts |
+|---|---|---|
+| `relay_source` | The release above | An `https` URL or a path of a release |
+| `relay_shapes` | `["linux-vm/v1"]` | `linux-vm/v1`, the one entry this driver runs |
+| `relay_verify` | `none` | `none`, `manifest`, or `sha256:<hex>` of the release's manifest |
+| `relay_memory_mb` | What the release states: 512 in the one above | From that figure to the host's memory |
+| `relay_cpus` | 4, or half the host's CPUs, rounded up, whichever is lower | 1 to 32, Firecracker's own most |
+
+```toml
+[driver.firecracker]
+relay_source = "/srv/relay/v1.0.0-dev.1"
+relay_verify = "manifest"
+relay_memory_mb = 1024
+relay_cpus = 2
+```
+
+A source that cannot be read, a check that fails and a size out of its range
+are each an error before any VM starts: no other source is tried, and no size
+is raised or lowered to fit. `relay_cpus` may be more than the host has.
+`warden doctor --driver firecracker` checks the keys without downloading, so
+what depends on the release, `relay_memory_mb`'s least value among it, is
+checked by the build. To use a release with no network, download its files
+into a directory and name it as `relay_source`.
+
+The files are copied into the build's work directory before they are checked,
+and Firecracker boots the copies.
+
+**`relay.log`**, in the build's output directory, is the relay VM's console:
+its kernel's lines, the relay's own, and what its Firecracker wrote. `-v` shows
+it as it comes. The build's claim token, which the kernel prints with its
+command line, is written as `<claim token>`. Firecracker itself writes the
+console to `relay.console` in the build's work directory, a file only your
+user can read, with the token in it, and removed with that directory.
+
+A relay VM that stops before it is claimed ends the build at once, with the
+last lines of its console:
+
+```
+[warden] ERROR: the relay exited before it was claimed: the relay VM stopped (it ended by itself): <the console's last lines>; its console is in <output>/relay.log
+```
+
+`(firecracker exit status 1)` in place of `(it ended by itself)` is a
+Firecracker that refused to start or failed; its own message is among the
+lines. A relay image that stops before it knows how to end its machine halts
+instead: its Firecracker stays up, and the build ends when the wait for the
+claim does.
 
 ## Setup
 
@@ -181,14 +250,28 @@ What the build could reach, and what keeps it from it:
 - **Another build**: its slot's bridge, TAPs and relay. A frame crosses a
   bridge only between its own two ports, the relay's upstream TAP routes only
   out of the uplink, and a slot's conntrack zone is its own. The guest
-  disk, its seed and both initramfs images are made for each build and gone
+  disk, its seed, the direct-boot initramfs and the relay's files are made for
+  each build and gone
   at its teardown; a build kept with `--keep-vms` holds its slot until
   `warden clean`.
 - **The build's paths**: the one NIC; no vsock, MMDS, API socket or shared
   directory; the console is output the driver only reads.
 
-The relay's upstream reaches what the host's uplink reaches, but not the host
-or the other slots, and the relay records what it fetches for the build.
+**What a build reaches through its relay** is what the host's uplink reaches,
+less these, for each of which the relay answers `502`; every attempt is in the
+ledger:
+
+- **Private networks and the metadata address.** The relay refuses loopback,
+  private and link-local addresses and the cloud metadata addresses, so a
+  build does not reach the LAN or `169.254.169.254`.
+  [`[vm] upstream_allow`](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)
+  lets builds reach the ones it lists.
+- **The host and the other slots.** The slot rules drop what a relay sends to
+  any address of the host, a public one included, and to another slot.
+  `upstream_allow` does not change that: listing an address of the host opens
+  nothing, since the slot rules are setup's and no build changes them. Run a
+  service that builds need on another machine.
+- **IPv6**, which the relay VM has none of.
 
 ### The parts
 
@@ -258,7 +341,7 @@ and `100.127.255.254`): each bridge is its own segment with no host route.
   `br_netfilter` is loaded.
 - `WARDEN-FC-NAT`: MASQUERADE from `100.64.88.0/22` out of the uplink.
 
-Inside the relay VM the same iptables rules as QEMU's apply. A drop in
+Inside the relay VM the relay image's own firewall applies. A drop in
 `WARDEN-FC` or `warden_fc` is final whatever another table accepts, which is
 why a firewalld that trusts the upstream TAPs opens nothing; an accept there
 cannot override another table's drop, which is why setup refuses an ACCEPT
@@ -276,7 +359,9 @@ The proof is this repository's own program: `make build-link`, then `sudo
 dist/build-link` on a host with at least two slots and none in use. It runs
 builds and `warden doctor` as the user who ran sudo, breaks each part for
 real as root one at a time and restores it, and ends by re-running setup and
-`sudo warden doctor`, which must find the host sound. It prints one line per
+`sudo warden doctor`, which must find the host sound. One more build, with
+`[vm] upstream_allow` listing the metadata address and the host's private
+addresses, shows the relay carry the first and the host stay closed. It prints one line per
 case and one for the end, with the evidence under
 `dist/build-link-evidence/<UTC time>/` (`-out` sets it).
 
@@ -331,10 +416,16 @@ warden build --driver firecracker --script build.sh ./src  # direct boot
 warden build --driver firecracker --cpus 8 --memory 8192 .
 ```
 
-`--keep-vms` leaves both VMs running and the slot held, and prints their
-pids; `warden clean --driver firecracker` stops them. It also kills any VMM
-left by a warden that was killed, and removes stale work dirs; the next
-build on a slot kills such leftovers too.
+`--keep-vms` stops neither VM and leaves the slot held. The relay VM goes on
+running. The build VM does not outlast its script: it resets when the script
+ends, which ends the VM, so after a finished build only its files are left,
+though the line `--keep-vms` prints still gives both pids. `warden clean
+--driver firecracker` stops what still runs and removes the files. The driver
+ends all the same, and `relay.log` with it: what the relay VM's console says
+after that is in `relay.console` alone, in the work directory the line names.
+
+`warden clean` also kills any VMM left by a warden that was killed, and
+removes stale work dirs; the next build on a slot kills such leftovers too.
 
 `warden clean --driver firecracker` first reaps each build whose warden is
 gone, from the state file the driver saved for it: the build's driver

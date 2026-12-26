@@ -222,12 +222,15 @@ func (f *fakeHost) withSoundSlots(n, uid int) *fakeHost {
 	return f
 }
 
-// supportedHost makes hostCheck pass for one test.
+// supportedHost makes hostCheck pass for one test, and gives the host a memory:
+// off Linux the driver reads none, and run's probe and doctor both ask for it,
+// so without one their tests would pass on Linux alone.
 func supportedHost(t *testing.T) {
 	t.Helper()
 	prev := hostCheck
 	hostCheck = func() error { return nil }
 	t.Cleanup(func() { hostCheck = prev })
+	useHostMemory(t, 16384)
 }
 
 func ranContains(f *fakeHost, sub string) bool {

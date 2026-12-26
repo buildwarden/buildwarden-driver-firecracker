@@ -10,6 +10,8 @@ import (
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/buildlink"
+	"github.com/buildwarden/buildwarden/driver/drivercmd"
+	"github.com/buildwarden/buildwarden/driver/relaysource"
 	"github.com/buildwarden/buildwarden/driver/resolvers"
 )
 
@@ -99,15 +101,54 @@ func TestRequestPreflightDNS(t *testing.T) {
 	h.files[resolvers.ResolvConf] = "nameserver 10.9.0.2\nnameserver 127.0.0.53\n"
 	none := func(net.IP) bool { return false }
 	req := &driver.BuildRequest{}
-	if _, err := requestPreflight(h, none, req); err != nil ||
+	if _, err := New().requestPreflight(h, none, req); err != nil ||
 		resolvers.Join(req.DNS) != "10.9.0.2" {
 		t.Fatalf("host selection: %v %v", req.DNS, err)
 	}
 	delete(h.files, resolvers.ResolvConf)
 	req = &driver.BuildRequest{DNS: addrs("10.20.0.53", "10.20.0.54")}
-	if _, err := requestPreflight(h, none, req); err != nil ||
+	if _, err := New().requestPreflight(h, none, req); err != nil ||
 		resolvers.Join(req.DNS) != "10.20.0.53, 10.20.0.54" {
 		t.Fatalf("[vm] dns: %v %v", req.DNS, err)
+	}
+}
+
+// The probe of run and doctor refuse a relay VM's size this host or
+// Firecracker cannot give, and ask for no relay to say so.
+func TestSizeRefusedBeforeTheRelay(t *testing.T) {
+	supportedHost(t)
+	haveAssets(t)
+	useHostMemory(t, 2048)
+	useRelay(t, func(relaysource.Request) (*relaysource.Relay, error) {
+		t.Error("the relay was asked for")
+		return nil, errors.New("asked")
+	})
+	none := func(net.IP) bool { return false }
+	for body, want := range map[string]string{
+		"":                                   "",
+		"[driver]\nrelay_cpus = 33\n":        "33 is more than the 32 CPUs that Firecracker gives a VM",
+		"[driver]\nrelay_memory_mb = 4096\n": "4096 is more than the 2048 MiB that this host has",
+	} {
+		run, _ := settingsOf(t, drivercmd.CmdRun, body)
+		d, req, err := driverOf(&driver.Start{Settings: run})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, probe := d.requestPreflight(doctorHost(), none, req)
+		doc, _ := settingsOf(t, drivercmd.CmdDoctor, body)
+		var out bytes.Buffer
+		_, doctor := doctorWith(doctorHost(), none, &drivercmd.DoctorRequest{Settings: doc,
+			Streams: drivercmd.Streams{Stdout: &out}})
+		for name, err := range map[string]error{"probe": probe, "doctor": doctor} {
+			if want == "" && err != nil ||
+				want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Errorf("%s with %q: %v, want %q", name, body, err, want)
+			}
+		}
+		// A size refused hides nothing else doctor has to say.
+		if !strings.Contains(out.String(), "orphaned VMMs") {
+			t.Errorf("doctor with %q stopped early:\n%s", body, out.String())
+		}
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/buildwarden/buildwarden/driver/relaysource"
 )
 
 func configJSON(t *testing.T, c vmConfig) []byte {
@@ -20,8 +22,8 @@ func configJSON(t *testing.T, c vmConfig) []byte {
 // vsock, no MMDS and no API socket settings (TEST-04).
 func TestVMConfigGolden(t *testing.T) {
 	s := Slot(3)
-	relay := relayConfig(s, "/a/vmlinux", "/w/relay-initrd",
-		relayArgs(s, "TOKEN"))
+	relay := relayConfig(s, "/w/relay-kernel", "/w/relay-initramfs",
+		relayArgs(s, "TOKEN"), relaysource.VMSize{MemoryMiB: 512, CPUs: 1})
 	golden(t, "relay.json", configJSON(t, relay))
 
 	disk := buildConfig(s, buildBoot{Kernel: "/a/vmlinux", Rootfs: "/c/work/id/rootfs.raw",

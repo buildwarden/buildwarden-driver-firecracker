@@ -28,10 +28,11 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 |---|---|
 | The binary's `main` | [`cmd/warden-driver-firecracker/`](cmd/warden-driver-firecracker/) |
 | The driver: its commands for the kit, run, reap, doctor, setup, images, clean | [`internal/firecracker/`](internal/firecracker/); `command.go` maps the contract's commands |
-| The guest kernel and the direct-boot initramfs | [`tools/firecracker-vm/`](tools/firecracker-vm/), built by `make assets` |
+| The relay it runs: the pinned release, its keys, its VM's size, its console | `internal/firecracker/relay.go`, `console.go`; the release is [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay)'s |
+| The build VM's kernel and the direct-boot initramfs | [`tools/firecracker-vm/`](tools/firecracker-vm/), built by `make assets` |
 | The native proof of the build link (DRV-83) | [`tools/build-link/`](tools/build-link/), built by `make build-link` |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
-| The kit, `warden`, the Go relay, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
+| The kit, `warden`, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
 
 The driver imports only the kit of buildwarden's module: `driver`,
 `driver/buildlink`, `driver/drivercmd`, `driver/linuxguest`,
@@ -43,18 +44,24 @@ the driver, linked into `warden`, until its removal; changes are made here.
 ## Tests
 
 `make test` runs the unit tests: the commands over a fake host, reap over
-live processes (Linux), and the kernel config. CI also runs `make lint` for
+live processes (Linux), the relay's keys, size, console and end over a program
+in Firecracker's place (Linux), `tools/build-link`'s verdicts, and the kernel
+config. CI also runs `make lint` for
 Linux, macOS and Windows, `make build`, and the driver contract's static tier
 (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`).
 
-How `linux-kvm` validates, from this repository at the pushed head, after
-`make build` and `make assets`, with `dist/warden`:
+How `linux-kvm` validates, from this repository at the pushed head, with no
+other `warden-driver-firecracker` on `PATH`, after `make build` and `make
+assets` (which may change `tools/firecracker-vm/kernel.config` by the host's
+gcc: `git checkout` it at the end), with `dist/warden`. Every case runs
+unattended; a session that cannot run `sudo` gives the step back with the
+reason. `$S` is a scratch directory outside the worktree. A build with keys
+set takes them from a file, `--config $S/<case>.toml`.
 
 1. Setup and doctor: `sudo dist/warden setup --driver firecracker --slots 2`,
    which leaves exactly two slots (it removes any others and says how many),
    then `dist/warden doctor --driver firecracker` as root and as the user;
-   `dist/warden driver list` shows the driver beside warden. A session that
-   cannot run `sudo` gives the step back with the reason.
+   `dist/warden driver list` shows the driver beside warden.
 2. Builds: a direct-boot build and `warden inspect`; an Ubuntu 24.04 build
    with a `COPY` and an HTTPS fetch and `warden inspect --verify-disks`;
    `warden image prepare --driver firecracker`, then `image list` and
@@ -65,26 +72,88 @@ How `linux-kvm` validates, from this repository at the pushed head, after
    `warden` reaps; the driver stopped with `kill -STOP` and `warden` killed,
    after which `warden clean --driver firecracker` kills the run process and
    the VMMs and removes the work directories, and a second clean removes 0;
-   `--keep-vms`, then `warden clean`. After each, `pgrep -x firecracker`
-   finds nothing of the build and the work root is empty.
+   `--keep-vms` on a build whose script finishes, after which the relay VM
+   still runs once the driver has ended (within seconds `pgrep -x
+   firecracker` lists its pid alone) and `relay.console` is still in the work
+   directory, then `warden clean`, which removes both. The build VM is not
+   expected there: it resets when its script ends, and its VMM exits by itself
+   (direct boot: warden-io, its init, exits, so the kernel panics and resets;
+   a disk image: the seed's last command is `reboot -f`). The case protects
+   that what is kept outlives the driver, and that `warden clean` then removes
+   it; the relay VM, which nothing in it ends, shows both. After each, `pgrep
+   -x firecracker` finds nothing of the build and the work root is empty.
 4. The suite: `make driver-conformance` with both tiers, the flags used
-   recorded.
+   recorded: `DRIVER_CONFORMANCE_FLAGS="--base-image ubuntu:24.04
+   --exit-script $S/exit.sh"`, `exit.sh` being `reboot -f`.
 5. Comparison: setup, doctor, image list, image verify and a direct-boot
    build's output, against a `warden` at the same pin with no driver binary
-   (the linked copy) on the same host: they differ only by the binary's own
-   changes (the driver list's line, doctor's final `ok`, the kit's error
-   prefix, clean's reaping of dead builds, the fix texts naming `make
-   assets`, the bug URL, `image list` printing firecracker's line
-   before the linked drivers' while any of them has a cached image, and
-   the build link: the per-build check, doctor's `build link:` lines and
-   host firewall posture line, setup's repair of a slot and its firewalld
-   check).
+   (the linked copy) on the same host. That copy boots its own Go relay, so it
+   runs from a buildwarden checkout at the pin: `git worktree add --detach` of
+   its clone at the version `go.mod` requires, there `make build` and `make
+   relay-vm ARCH=x86_64 NO_MODULES=1`, then into its `dist/`, copy
+   `tools/relay-vm/output/x86_64/initramfs.cpio.gz` as
+   `firecracker-relay-initramfs.cpio.gz`, and from this repository's `dist/`
+   `firecracker-vmlinux`, `firecracker-build-initramfs.cpio.gz` and its
+   `.link-channel`. They differ only by the relay (the download line,
+   `relay.log`, the relay VM's own refusals and size, and what a build
+   reaches through it) and the binary's own changes (the driver list's line,
+   doctor's final `ok`, the kit's error prefix, clean's reaping of dead
+   builds, the fix texts naming `make assets`, the assets error's own words,
+   the bug URL, `image list` printing firecracker's line before the linked
+   drivers' while any of them has a cached image, setup's line of the slots it
+   removed, and the build link: the per-build check, doctor's `build link:`
+   lines and host firewall posture line, setup's repair of a slot and its
+   firewalld check).
 6. The build link (DRV-83 cases 1 to 4): `make build-link`, then `sudo
    dist/build-link`, on at least two slots with none in use and firewalld
    installed on the host (it need not run) for its firewalld case. Each case
-   runs a disk-image (`FROM ubuntu:24.04`) and a direct-boot build. Its
+   runs a disk-image (`FROM ubuntu:24.04`) and a direct-boot build. In case 2
+   a private LAN address and `169.254.169.254` through the relay are its
+   `502`, recorded; the line `2 upstream-allow` is a direct-boot build with
+   `[vm] upstream_allow` listing the metadata address, which the relay then
+   carries, and each private address of the host, which stay `502`. Its
    lines and its evidence directory are the step's evidence; a case it
    reports `not run` gives the step back with the reason.
+7. The relay's release: a default direct-boot build twice, with no relay in
+   the cache before the first (`~/.cache/warden/relay` moved aside, and put
+   back after the case): the first says `Downloading relay`, the second does
+   not; `warden inspect` passes, and `relay.log` has `started: mode vm`,
+   `<claim token>` and no token, which is what follows `warden.claim_token=`
+   in `relay.json`, in the build's work directory (`<--tmpdir>/warden-firecracker-*`)
+   while a build runs. The clock: a build with `-v`, each line of its output
+   given the host's UTC time as it comes, has the relay's `started: mode vm`
+   line, which starts with the relay's own time, within 2 s of it. A local copy
+   of the release (`gh release download <tag> --repo
+   buildwarden/buildwarden-relay`) as `relay_source` with `relay_verify =
+   "manifest"` builds; with `relay_verify` naming a wrong `sha256:` it is
+   refused with no VM started.
+8. A relay VM that does not boot: a copy of the release whose
+   `linux-vm_amd64_initramfs` is an empty file, as `relay_source`, ends the
+   build within seconds with `the relay VM stopped`, the console's last lines
+   and the path of `relay.log`; `pgrep -x firecracker` then finds nothing, and
+   a default build takes slot 0 (`starting relay on slot 0`).
+9. The relay VM's size, read from `machine-config` in `relay.json` in the
+   build's work directory while a build runs: with nothing set, the release's
+   memory (512 MiB) and the default CPUs (4, or half the host's rounded up,
+   whichever is lower: 1 on a host with 2); with `relay_memory_mb = 1024` and
+   `relay_cpus = 2`, those, and the build passes. `relay_memory_mb = 256` and
+   `relay_cpus = 33` are each refused with no VM started, and `relay_cpus = 0`
+   by `doctor`.
+10. Timing, evidence with no limit: a direct-boot build of a script of one
+    line, `true`, three times each, the wall time of `warden build` recorded
+    (`time -p`), at `git merge-base HEAD origin/program/componentization` and
+    at the head, on the same slots with nothing else running, after one build
+    of each that is not counted. The first is a worktree of this repository at
+    that commit, after `make build` there; its `dist/` gets the head's
+    `firecracker-vmlinux`, `firecracker-build-initramfs.cpio.gz` and
+    `.link-channel` where `tools/firecracker-vm` builds the same (else `make
+    assets` there) and, where that commit still ran the Go relay (its
+    `Makefile` builds `warden-relay-linux-amd64`), case 5's
+    `firecracker-relay-initramfs.cpio.gz`.
+
+At the end the host's own slots are put back as they were found (its
+`warden-firecracker.service`, or `setup` with their number), and `sudo
+dist/warden doctor --driver firecracker` passes.
 
 ## Working here
 

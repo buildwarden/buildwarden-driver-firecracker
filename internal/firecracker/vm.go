@@ -4,16 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/buildwarden/buildwarden/driver/relaysource"
 )
 
 // Each VM is one `firecracker --no-api --config-file <json>` process (Decision
 // 8): no API socket, no vsock, no MMDS, stdin /dev/null.
 
-// Resource defaults. The relay ran its builds at 128 to 512 MiB in the Phase 0
-// spike; 256 leaves room for large captured bodies.
+// The build VM's resource defaults; the relay VM's are relayChoice.size's.
 const (
-	relayVCPUs    = 2
-	relayMemoryMB = 256
 	buildVCPUs    = 4
 	buildMemoryMB = 4096
 )
@@ -66,12 +65,15 @@ func relayArgs(s Slot, token string) string {
 
 // relayConfig is the relay VM: diskless, eth0 on the slot's bridge, eth1 its
 // upstream TAP, and the entropy device so the CRNG seeds before the relay
-// makes its keys (RELAY-03).
-func relayConfig(s Slot, kernel, initrd, args string) vmConfig {
+// makes its keys (RELAY-03). Its kernel and initramfs are the release's,
+// unchanged, booted as their shape says (LINUXVM-7 to LINUXVM-12): with
+// baseArgs a panic or a reset ends the VMM, so that the VM never boots twice
+// with one token (LINUXVM-25).
+func relayConfig(s Slot, kernel, initrd, args string, size relaysource.VMSize) vmConfig {
 	return vmConfig{
 		BootSource: bootSource{Kernel: kernel, Initrd: initrd, BootArgs: args},
 		Drives:     []drive{},
-		Machine:    machine{VCPUs: relayVCPUs, MemoryMB: relayMemoryMB},
+		Machine:    machine{VCPUs: size.CPUs, MemoryMB: size.MemoryMiB},
 		NICs: []nic{
 			{ID: "eth0", HostIf: s.RelayTap()},
 			{ID: "eth1", HostIf: s.UpstreamTap()},

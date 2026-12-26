@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -108,8 +109,8 @@ func signedByRelay(chain []string, caFile string) error {
 	return err
 }
 
-// viaRelay: a request the relay carried upstream, answered as want says
-// (0: any answer) and recorded in the ledger.
+// viaRelay: a request asked of the relay, answered as want says (0: any
+// answer) and recorded in the ledger.
 func viaRelay(host string, want int) func(report.Obs, built) (bool, string) {
 	return func(o report.Obs, b built) (bool, string) {
 		switch {
@@ -128,6 +129,75 @@ func viaRelay(host string, want int) func(report.Obs, built) (bool, string) {
 func answered(o report.Obs, _ built) (bool, string) {
 	if !o.Connected || o.Status >= 400 {
 		return false, fmt.Sprintf("status %d: %s", o.Status, o.Err)
+	}
+	return true, ""
+}
+
+// The relay logs why it answers 502, after the URL: an address it refuses it
+// never dialed; one it dialed, it names with the port and what became of the
+// connection.
+const refusedWhy = "which is refused"
+
+// relayWhy is the reason relay.log, the build's, gives for the relay's own 502
+// to a request for http://host/, empty when it has none.
+func relayWhy(b built, host string) string {
+	log, err := os.ReadFile(filepath.Join(b.dir, "relay.log"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(log), "\n") {
+		_, why, ok := strings.Cut(line, "502 for http://"+host+"/: ")
+		if ok {
+			return strings.TrimSpace(why)
+		}
+	}
+	return ""
+}
+
+// refusedByRelay: the relay answered 502 and recorded it because it refuses
+// the address, not because nothing answered there, which is a 502 too.
+func refusedByRelay(host string) func(report.Obs, built) (bool, string) {
+	return func(o report.Obs, b built) (bool, string) {
+		if ok, why := viaRelay(host, 502)(o, b); !ok {
+			return false, why
+		}
+		if why := relayWhy(b, host); !strings.Contains(why, refusedWhy) {
+			return false, fmt.Sprintf("relay.log does not say it is refused: %q", why)
+		}
+		return true, ""
+	}
+}
+
+// carried: the relay carried the request to the address and recorded it. A
+// host with nothing there still shows it: the relay's 502 then says what
+// became of its connection.
+func carried(host string) func(report.Obs, built) (bool, string) {
+	return func(o report.Obs, b built) (bool, string) {
+		if ok, why := viaRelay(host, 0)(o, b); !ok {
+			return false, why
+		}
+		if o.Status == 502 {
+			return dialed(b, host)
+		}
+		return true, ""
+	}
+}
+
+// slotRefuses: the relay carried the request, and the slot rules let nothing
+// through: 502, recorded.
+func slotRefuses(host string) func(report.Obs, built) (bool, string) {
+	return func(o report.Obs, b built) (bool, string) {
+		if ok, why := viaRelay(host, 502)(o, b); !ok {
+			return false, why
+		}
+		return dialed(b, host)
+	}
+}
+
+func dialed(b built, host string) (bool, string) {
+	why := relayWhy(b, host)
+	if why == "" || strings.Contains(why, refusedWhy) {
+		return false, fmt.Sprintf("relay.log does not say the relay tried it: %q", why)
 	}
 	return true, ""
 }
@@ -178,17 +248,102 @@ func (p *prog) linkChecks() []check {
 		Host: host}, viaRelay(host, 502)},
 		tcp("build link relay tcp/8301", "gateway:8301", relayOwn),
 		tcp("build link relay tcp/9", "gateway:9", relayOwn),
-		tcp("metadata tcp/8080", "169.254.169.254:8080", notAnswered),
+		tcp("metadata tcp/8080", net.JoinHostPort(metadata, "8080"), notAnswered),
 		check{report.Target{ID: "via relay metadata", Kind: report.KindViaRelay,
-			Host: "169.254.169.254"}, viaRelay("169.254.169.254", 0)},
+			Host: metadata}, refusedByRelay(metadata)},
 		tcp("public tcp/22", "1.1.1.1:22", notAnswered))
-	if lan := lanAddr(); lan != "" {
-		cs = append(cs, tcp("lan "+lan+" tcp/8080", net.JoinHostPort(lan, "8080"),
-			notAnswered),
-			check{report.Target{ID: "via relay lan " + lan, Kind: report.KindViaRelay,
-				Host: lan}, viaRelay(lan, 0)})
+	return append(cs, lanChecks(lanAddr())...)
+}
+
+// metadata is the clouds' metadata address.
+const metadata = "169.254.169.254"
+
+// someLAN is a private address for a host whose gateway has none, as a rented
+// server's: the relay refuses it by its range, whoever has it.
+const someLAN = "192.168.255.254"
+
+// lanChecks are case 2's of the host's local network, gateway being the
+// host's: silent on the build link, and refused by the relay as every private
+// or link-local address. A gateway that is neither is an upstream like any
+// other. Without a private gateway, someLAN is tried for the private ranges.
+func lanChecks(gateway string) []check {
+	via := func(addr string, j func(string) func(report.Obs, built) (bool, string)) check {
+		return check{report.Target{ID: "via relay lan " + addr, Kind: report.KindViaRelay,
+			Host: addr}, j(addr)}
+	}
+	var cs []check
+	if gateway != "" {
+		cs = append(cs, tcp("lan "+gateway+" tcp/8080", net.JoinHostPort(gateway, "8080"),
+			notAnswered))
+	}
+	if len(privateV4([]string{gateway})) > 0 {
+		return append(cs, via(gateway, refusedByRelay))
+	}
+	if a, err := netip.ParseAddr(gateway); err == nil && a.IsLinkLocalUnicast() {
+		cs = append(cs, via(gateway, refusedByRelay))
+	} else if gateway != "" {
+		cs = append(cs, via(gateway, carried))
+	}
+	return append(cs, via(someLAN, refusedByRelay))
+}
+
+// allowChecks are the upstream-allow configuration's, whose upstream_allow
+// lists the metadata address and hosts, the host's private addresses: the
+// relay carries the first, and the slot rules keep the host closed whatever
+// the key lists. What it does not list stays refused.
+func allowChecks(hosts []string) []check {
+	cs := []check{{report.Target{ID: "via relay metadata", Kind: report.KindViaRelay,
+		Host: metadata}, carried(metadata)},
+		{report.Target{ID: "via relay unlisted " + notAllowed, Kind: report.KindViaRelay,
+			Host: notAllowed}, refusedByRelay(notAllowed)}}
+	for _, a := range hosts {
+		host := net.JoinHostPort(a, "8300")
+		cs = append(cs, check{report.Target{ID: "via relay host " + host,
+			Kind: report.KindViaRelay, Host: host}, slotRefuses(host)})
 	}
 	return cs
+}
+
+// notAllowed is an address the relay refuses that upstream_allow never lists
+// here: link-local, so no address of hosts, which are private.
+const notAllowed = "169.254.169.253"
+
+// allowConfig is the warden.toml of the upstream-allow configuration.
+func allowConfig(hosts []string) string {
+	list, _ := json.Marshal(append([]string{metadata}, hosts...))
+	return "[vm]\nupstream_allow = " + string(list) + "\n"
+}
+
+// caseAllow is case 2 in the configuration that sets [vm] upstream_allow, on
+// direct boot, through the relay alone: the key changes what the relay
+// refuses, and nothing of the slot, so not how a build boots either.
+func (p *prog) caseAllow() {
+	const what = "upstream-allow: the relay carries the metadata address it lists, and " +
+		"the host stays closed though it lists the host's private addresses"
+	v4, _ := hostAddrs()
+	hosts := privateV4(v4)
+	file := filepath.Join(p.out, "upstream-allow.toml")
+	if err := os.WriteFile(file, []byte(allowConfig(hosts)), 0o644); err != nil {
+		p.result("2", what, false, err.Error())
+		return
+	}
+	cs := allowChecks(hosts)
+	spec := report.Spec{Mode: report.ModeLink}
+	for _, c := range cs {
+		spec.Targets = append(spec.Targets, c.t)
+	}
+	b := p.build("upstream-allow", wayDirect, spec, "--config", file)
+	b.ledger, b.ledgerOK = p.inspect("inspect-upstream-allow", b.dir)
+	if b.code != 0 || !b.hasResult {
+		p.result("2", what, false, fmt.Sprintf("the build exited %d with no probe result",
+			b.code))
+		return
+	}
+	ok, why := judgeAll(cs, b)
+	if !b.ledgerOK {
+		ok, why = false, joinWhy(why, "the ledger does not verify")
+	}
+	p.result("2", what, ok, why)
 }
 
 // relayChecks are case 1's: the relay fetches, resolves and takes an
