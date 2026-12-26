@@ -416,10 +416,13 @@ warden build --driver firecracker --script build.sh ./src  # direct boot
 warden build --driver firecracker --cpus 8 --memory 8192 .
 ```
 
-`--keep-vms` leaves both VMs running and the slot held, and prints their
-pids; `warden clean --driver firecracker` stops them. The driver ends all the
-same, and `relay.log` with it: what the relay VM's console says after that is
-in `relay.console` alone, in the work directory the line names.
+`--keep-vms` stops neither VM and leaves the slot held. The relay VM goes on
+running. The build VM does not outlast its script: its init exits when the
+script ends, and the VM with it, so after a finished build only its files are
+left, though the line `--keep-vms` prints still gives both pids. `warden clean
+--driver firecracker` stops what still runs and removes the files. The driver
+ends all the same, and `relay.log` with it: what the relay VM's console says
+after that is in `relay.console` alone, in the work directory the line names.
 
 `warden clean` also kills any VMM left by a warden that was killed, and
 removes stale work dirs; the next build on a slot kills such leftovers too.

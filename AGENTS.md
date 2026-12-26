@@ -72,10 +72,15 @@ set takes them from a file, `--config $S/<case>.toml`.
    `warden` reaps; the driver stopped with `kill -STOP` and `warden` killed,
    after which `warden clean --driver firecracker` kills the run process and
    the VMMs and removes the work directories, and a second clean removes 0;
-   `--keep-vms`, after which both VMs still run once the driver has ended
-   (`pgrep -x firecracker` lists two), then `warden clean`. After each,
-   `pgrep -x firecracker` finds nothing of the build and the work root is
-   empty.
+   `--keep-vms` on a build whose script finishes, after which the relay VM
+   still runs once the driver has ended (within seconds `pgrep -x
+   firecracker` lists its pid alone) and `relay.console` is still in the work
+   directory, then `warden clean`, which removes both. The build VM is not
+   expected there: its init exits with the script, so its kernel panics and
+   resets, and its VMM exits by itself. The case protects that what is kept
+   outlives the driver, and that `warden clean` then removes it; the relay VM,
+   which nothing in it ends, shows both. After each, `pgrep -x firecracker`
+   finds nothing of the build and the work root is empty.
 4. The suite: `make driver-conformance` with both tiers, the flags used
    recorded: `DRIVER_CONFORMANCE_FLAGS="--base-image ubuntu:24.04
    --exit-script $S/exit.sh"`, `exit.sh` being `reboot -f`.
