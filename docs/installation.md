@@ -29,8 +29,8 @@ Building needs Go (the version `go.mod` names), and the boot assets need
 ## First-time setup
 
 ```sh
-make build                                        # dist/: the driver, warden, guest binaries
-make assets                                       # dist/: kernel and both initramfs images
+make build                                        # dist/: the driver, warden, the guest binary
+make assets                                       # dist/: the build VM's kernel and initramfs
 sudo dist/warden setup --driver firecracker       # network slots (each boot)
 sudo dist/warden doctor --driver firecracker      # every part of the build link
 dist/warden doctor --driver firecracker
@@ -38,8 +38,11 @@ dist/warden driver list                           # firecracker: beside warden
 ```
 
 `dist/warden` finds `dist/warden-driver-firecracker` beside itself and runs
-it, and the driver finds its boot assets and guest binaries beside itself.
-To install them elsewhere, copy the whole of `dist/` together. Under `sudo`
+it, and the driver finds its boot assets and guest binary beside itself.
+The relay is not built: the first build downloads the driver's relay release
+into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
+[The relay](driver.md#the-relay).
+To install the driver elsewhere, copy the whole of `dist/` together. Under `sudo`
 the same lookup holds, so `sudo dist/warden setup` runs the same driver.
 
 The slots do not survive a reboot; the [driver's guide](driver.md#setup)
@@ -72,8 +75,11 @@ setup after each restart.
 
 A build refuses a direct-boot launcher initramfs whose link-channel stamp is
 missing or stale, and `warden doctor --driver firecracker` reports it, naming
-the rebuild: `make assets` in this repository. The relay initramfs and the
-kernel need no rebuild for it.
+the rebuild: `make assets` in this repository.
+
+A driver from before it ran a relay release left
+`firecracker-relay-initramfs.cpio.gz` and `warden-relay-linux-amd64` in
+`dist/`: nothing reads them, and they can be removed.
 
 A `warden` that finds no `warden-driver-firecracker` runs the copy of the
 driver linked into it, which is frozen and gets no changes. Put this

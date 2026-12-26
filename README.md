@@ -23,16 +23,18 @@ the order of the phases:
   [installation](docs/installation.md).
 
 `go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
-pin. `warden`, the Go relay, `warden-io` and the contract's conformance
-suite are built from that pin too, never from a checkout.
+pin. `warden`, `warden-io` and the contract's conformance suite are built
+from that pin too, never from a checkout. The relay is a release of
+[`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay),
+which the driver downloads ([The relay](docs/driver.md#the-relay)).
 
 ## Building
 
 On an x86_64 Linux host with KVM and Go:
 
 ```sh
-make build    # dist/: warden-driver-firecracker, warden, the guest binaries
-make assets   # dist/: the guest kernel and both initramfs images
+make build    # dist/: warden-driver-firecracker, warden, the guest binary
+make assets   # dist/: the build VM's kernel and direct-boot initramfs
 make test
 make lint
 make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
