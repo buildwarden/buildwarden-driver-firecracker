@@ -21,22 +21,32 @@ var Version = "dev"
 // BugURL is where the driver's defects are reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-firecracker/issues/new"
 
-// imageOS is the one guest the driver runs and prepares an image for.
+// Instructions is the page describe gives for what the driver needs on the
+// host: this repository's installation page.
+const Instructions = "https://github.com/buildwarden/buildwarden-driver-firecracker/" +
+	"blob/main/docs/installation.md"
+
+// imageOS is the system of the one guest the driver runs, and prepares an
+// image for.
 const imageOS = "linux"
+
+// guest is the one guest describe states. Its architecture is written out and
+// is not this build's: the driver's kernel, relay and guest binary are x86-64
+// alone.
+const guest = "vm:" + imageOS + "/amd64"
 
 // Command is the firecracker driver as the kit runs it
 // (specs/driver-contract/v1.md): cmd/warden-driver-firecracker's main is
-// drivercmd.Main(firecracker.Command()). Its capabilities are those the
-// driver had when it was linked into warden, and the relay's one entry it runs.
+// drivercmd.Main(firecracker.Command()).
 func Command() *drivercmd.Driver {
 	return &drivercmd.Driver{
 		Describe: drivercmd.Describe{Name: "firecracker", Version: Version,
-			Vendor: "buildwarden", BugURL: BugURL,
-			Capabilities: drivercmd.Capabilities{VM: true, Keep: "running",
-				Exited: true, Containerfile: "translate",
-				GuestOS: []string{imageOS}, ImageOS: []string{imageOS},
-				DefaultImageOS: imageOS,
-				RelayShapes:    []string{relayEntry}},
+			Vendor: "buildwarden", BugURL: BugURL, Guests: []string{guest},
+			External: &drivercmd.External{Executables: []string{"firecracker"},
+				Instructions: Instructions},
+			Capabilities: drivercmd.Capabilities{Keep: "running", Exited: true,
+				Containerfile: "translate", ImageOS: []string{imageOS},
+				DefaultImageOS: imageOS, RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: preflightCommand,
 		Run:       runCommand,

@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,10 +22,10 @@ import (
 	"github.com/buildwarden/buildwarden/ledger"
 )
 
-// TestDescribe pins what describe reports: the capabilities the driver had
-// when it was linked into warden and the relay's one entry it runs, its
-// commands, setup's --slots, and the driver repository's issue URL. The
-// relay's keys are TestDescribeRelayKeys'.
+// TestDescribe pins what describe reports: the platform this build is for, the
+// one guest, which is x86-64 whatever the build is, the one program it needs
+// on the host, the capabilities, the commands, setup's --slots, and the driver
+// repository's issue URL. The relay's keys are TestDescribeRelayKeys'.
 func TestDescribe(t *testing.T) {
 	d, err := Command().Description()
 	if err != nil {
@@ -38,9 +40,19 @@ func TestDescribe(t *testing.T) {
 		"image-verify", "clean"}; !slices.Equal(d.Commands, want) {
 		t.Errorf("commands = %v, want %v", d.Commands, want)
 	}
+	if d.Host != runtime.GOOS+"/"+runtime.GOARCH ||
+		!slices.Equal(d.Guests, []string{"vm:linux/amd64"}) {
+		t.Errorf("describe states host %s, guests %v", d.Host, d.Guests)
+	}
+	wantExternal := &drivercmd.External{Executables: []string{"firecracker"},
+		Instructions: "https://github.com/buildwarden/buildwarden-driver-firecracker/" +
+			"blob/main/docs/installation.md"}
+	if !reflect.DeepEqual(d.External, wantExternal) {
+		t.Errorf("external = %+v, want %+v", d.External, wantExternal)
+	}
 	c := d.Capabilities
-	if !c.VM || c.Shell || c.Keep != "running" || !c.Exited ||
-		c.Containerfile != "translate" || !slices.Equal(c.GuestOS, []string{"linux"}) ||
+	if c.Shell || c.Keep != "running" || !c.Exited ||
+		c.Containerfile != "translate" ||
 		!slices.Equal(c.ImageOS, []string{"linux"}) || c.DefaultImageOS != "linux" ||
 		!slices.Equal(c.RelayShapes, []string{"linux-vm/v1"}) {
 		t.Errorf("capabilities = %+v", c)
