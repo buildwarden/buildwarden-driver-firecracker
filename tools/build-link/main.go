@@ -1,8 +1,9 @@
 //go:build linux
 
 // Command build-link proves the firecracker driver's build link natively
-// (DRV-83, cases 1 to 4): `make build-link`, then `sudo dist/build-link` on a
-// linux-kvm host with at least two slots, none in use. It runs every build
+// (DRV-83, cases 1 to 4) and what [vm] upstream_allow opens: `make
+// build-link`, then `sudo dist/build-link` on a linux-kvm host with at least
+// two slots, none in use. It runs every build
 // and `warden doctor` as the user who ran sudo, with dist/warden, and breaks
 // each part of the build link for real, as root, one at a time, restoring it
 // before the next. It ends by remaking the slots and running `sudo warden
@@ -27,10 +28,9 @@ import (
 func main() {
 	// dist/build-link hold-tap <tap>: case 4's process holding a TAP.
 	if len(os.Args) == 3 && os.Args[1] == "hold-tap" {
-		if err := holdTap(os.Args[2]); err != nil {
-			fmt.Fprintf(os.Stderr, "build-link: %v\n", err)
-			os.Exit(1)
-		}
+		// It returns only when it could not hold the TAP.
+		fmt.Fprintf(os.Stderr, "build-link: %v\n", holdTap(os.Args[2]))
+		os.Exit(1)
 	}
 	out := flag.String("out", "", "the evidence directory (default "+
 		defaultOut+"/<UTC time>/)")
@@ -159,6 +159,7 @@ func (p *prog) run() {
 	for _, way := range []string{wayDisk, wayDirect} {
 		p.caseLink(way)
 	}
+	p.caseAllow()
 	for _, way := range []string{wayDisk, wayDirect} {
 		p.caseVisible(way)
 	}

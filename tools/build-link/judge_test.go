@@ -87,6 +87,147 @@ func TestJudgeRelayPorts(t *testing.T) {
 	}
 }
 
+// relayBuild is a build whose ledger records every host of cs and whose
+// relay.log gives, for a host, the reason of its 502.
+func relayBuild(t *testing.T, cs []check, why map[string]string) built {
+	t.Helper()
+	b := built{dir: t.TempDir()}
+	log := "[1.0] a kernel's line\r\n"
+	for _, c := range cs {
+		b.ledger += "http://" + c.t.Host + "/ "
+		if w := why[c.t.Host]; w != "" {
+			log += "2026-12-26T10:00:00.000Z WARN 502 for http://" + c.t.Host + "/: " + w + "\r\n"
+		}
+	}
+	if err := os.WriteFile(filepath.Join(b.dir, "relay.log"), []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// refusal and noAnswer are the relay's own words for the two 502s: an address
+// it refuses, and one it dialed in vain.
+func refusal(a string) string {
+	return a + " resolves to " + a + ", which is refused: a private or local address that " +
+		"upstream_allow does not list"
+}
+
+func noAnswer(hostPort string) string { return hostPort + ": no connection within 10 s" }
+
+// answer gives every check of cs status, but the one of host its own.
+func answer(cs []check, status int, host string, own int) report.Result {
+	var r report.Result
+	for _, c := range cs {
+		o := report.Obs{ID: c.t.ID, Connected: true, Status: status}
+		if c.t.Host == host {
+			o.Status = own
+		}
+		r.Obs = append(r.Obs, o)
+	}
+	return r
+}
+
+// viaOnly are the checks of cs asked of the relay.
+func viaOnly(cs []check) []check {
+	return slices.DeleteFunc(slices.Clone(cs), func(c check) bool {
+		return c.t.Kind != report.KindViaRelay
+	})
+}
+
+// A private address of the local network is refused by the relay, which a 502
+// for an address with nothing there does not show; a gateway that is not
+// private is carried, and a private address is tried beside it.
+func TestLANChecks(t *testing.T) {
+	const home, public = "192.168.1.1", "203.0.113.1"
+	cs := viaOnly(lanChecks(home))
+	if len(cs) != 1 || cs[0].t.Host != home {
+		t.Fatalf("a private gateway: %+v", cs)
+	}
+	for name, tc := range map[string]struct {
+		why    string
+		status int
+		want   string
+	}{
+		"refused":     {refusal(home), 502, ""},
+		"it answered": {"", 200, "answered 200, not 502"},
+		"dialed":      {noAnswer(home + ":80"), 502, "does not say it is refused"},
+		"no reason":   {"", 502, "does not say it is refused"},
+	} {
+		b := relayBuild(t, cs, map[string]string{home: tc.why})
+		b.result = answer(cs, tc.status, "", 0)
+		if ok, why := judgeAll(cs, b); ok != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %v, %q", name, ok, why)
+		}
+	}
+	b := relayBuild(t, cs, map[string]string{home: refusal(home)})
+	b.result, b.ledger = answer(cs, 502, "", 0), ""
+	if ok, why := judgeAll(cs, b); ok || !strings.Contains(why, "does not record "+home) {
+		t.Errorf("not recorded: %v, %q", ok, why)
+	}
+
+	cs = viaOnly(lanChecks(public))
+	b = relayBuild(t, cs, map[string]string{someLAN: refusal(someLAN)})
+	b.result = answer(cs, 502, public, 200)
+	if ok, why := judgeAll(cs, b); len(cs) != 2 || !ok {
+		t.Errorf("a public gateway: %d checks, %q", len(cs), why)
+	}
+	if cs := lanChecks(""); len(cs) != 1 || cs[0].t.Host != someLAN {
+		t.Errorf("no gateway: %+v", cs)
+	}
+}
+
+// With upstream_allow listing them, the relay carries the metadata address,
+// answered or not, and the slot rules stop it at the host's own; an address
+// the key does not list stays refused.
+func TestAllowChecks(t *testing.T) {
+	hosts := privateV4([]string{"192.168.1.20", "203.0.113.20", "100.64.88.1", "172.17.0.1",
+		"192.168.1.20", "169.254.1.1", ""})
+	if !slices.Equal(hosts, []string{"192.168.1.20", "172.17.0.1"}) {
+		t.Fatalf("privateV4 = %v", hosts)
+	}
+	if got := allowConfig(hosts); got != "[vm]\nupstream_allow = [\"169.254.169.254\","+
+		"\"192.168.1.20\",\"172.17.0.1\"]\n" {
+		t.Errorf("allowConfig = %q", got)
+	}
+	cs := allowChecks(hosts)
+	const host = "192.168.1.20:8300"
+	good := map[string]string{notAllowed: refusal(notAllowed),
+		host: noAnswer(host), "172.17.0.1:8300": noAnswer("172.17.0.1:8300")}
+	with := func(h, why string) map[string]string {
+		m := map[string]string{h: why}
+		for k, v := range good {
+			if k != h {
+				m[k] = v
+			}
+		}
+		return m
+	}
+	for name, tc := range map[string]struct {
+		why    map[string]string
+		host   string // whose answer is status, the others' being 502
+		status int
+		want   string
+	}{
+		"a metadata service answers": {good, metadata, 200, ""},
+		"nothing answers there": {with(metadata, noAnswer(metadata+":80")), metadata, 502,
+			""},
+		"the key is ignored for the metadata address": {with(metadata, refusal(metadata)),
+			metadata, 502, "via relay metadata: relay.log does not say the relay tried it"},
+		"the host answers": {with(metadata, noAnswer(metadata+":80")), host, 200,
+			"via relay host " + host + ": the relay answered 200, not 502"},
+		"the key is ignored for the host": {with(host, refusal(host)), metadata, 200,
+			"via relay host " + host + ": relay.log does not say the relay tried it"},
+		"the key is too wide": {with(notAllowed, noAnswer(notAllowed+":80")), metadata, 200,
+			"does not say it is refused"},
+	} {
+		b := relayBuild(t, cs, tc.why)
+		b.result = answer(cs, 502, tc.host, tc.status)
+		if ok, why := judgeAll(cs, b); ok != (tc.want == "") || !strings.Contains(why, tc.want) {
+			t.Errorf("%s: %v, %q; want %q", name, ok, why, tc.want)
+		}
+	}
+}
+
 // TestSignedByRelay: the chain a TLS probe keeps is judged against the
 // build's ca.cert.pem.
 func TestSignedByRelay(t *testing.T) {

@@ -5,10 +5,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -192,6 +194,19 @@ func lanAddr() string {
 		}
 	}
 	return ""
+}
+
+// privateV4 are the addresses of v4 that a relay refuses unless upstream_allow
+// lists them and that the key takes, each once.
+func privateV4(v4 []string) []string {
+	var out []string
+	for _, s := range v4 {
+		a, err := netip.ParseAddr(s)
+		if err == nil && a.IsPrivate() && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // slotAddr is 100.64.88.0 + 4i + off, as the driver numbers the slots.

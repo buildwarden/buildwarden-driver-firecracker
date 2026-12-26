@@ -32,14 +32,13 @@ import (
 const timeout = 3 * time.Second
 
 // Waits for an answer over HTTP: answerWait for what may answer at once,
-// relayWait for a request the relay carries upstream. The relay's dial has
-// no timeout of its own, so a target behind a firewall that drops (the
-// slot rules drop the relay's packets to the host and the other slots) is
-// answered 502 only when the relay VM's kernel gives up the connect, after
-// its SYN retries: about 127 s at Linux's default of six.
+// relayWait for a request the relay carries upstream, whose own time belongs
+// to the upstream. The relay answers 502 at once for an address it refuses, and
+// for one behind a firewall that drops (the slot rules drop the relay's packets
+// to the host and the other slots) when its connect has had its 10 s.
 const (
 	answerWait = 20 * time.Second
-	relayWait  = 4 * time.Minute
+	relayWait  = time.Minute
 )
 
 func main() {
