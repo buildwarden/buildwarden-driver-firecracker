@@ -76,11 +76,12 @@ set takes them from a file, `--config $S/<case>.toml`.
    still runs once the driver has ended (within seconds `pgrep -x
    firecracker` lists its pid alone) and `relay.console` is still in the work
    directory, then `warden clean`, which removes both. The build VM is not
-   expected there: its init exits with the script, so its kernel panics and
-   resets, and its VMM exits by itself. The case protects that what is kept
-   outlives the driver, and that `warden clean` then removes it; the relay VM,
-   which nothing in it ends, shows both. After each, `pgrep -x firecracker`
-   finds nothing of the build and the work root is empty.
+   expected there: it resets when its script ends, and its VMM exits by itself
+   (direct boot: warden-io, its init, exits, so the kernel panics and resets;
+   a disk image: the seed's last command is `reboot -f`). The case protects
+   that what is kept outlives the driver, and that `warden clean` then removes
+   it; the relay VM, which nothing in it ends, shows both. After each, `pgrep
+   -x firecracker` finds nothing of the build and the work root is empty.
 4. The suite: `make driver-conformance` with both tiers, the flags used
    recorded: `DRIVER_CONFORMANCE_FLAGS="--base-image ubuntu:24.04
    --exit-script $S/exit.sh"`, `exit.sh` being `reboot -f`.
