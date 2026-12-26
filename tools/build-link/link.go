@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -263,7 +264,8 @@ const someLAN = "192.168.255.254"
 
 // lanChecks are case 2's of the host's local network, gateway being the
 // host's: silent on the build link, and refused by the relay as every private
-// address. A gateway that is not private is an upstream like any other.
+// or link-local address. A gateway that is neither is an upstream like any
+// other. Without a private gateway, someLAN is tried for the private ranges.
 func lanChecks(gateway string) []check {
 	via := func(addr string, j func(string) func(report.Obs, built) (bool, string)) check {
 		return check{report.Target{ID: "via relay lan " + addr, Kind: report.KindViaRelay,
@@ -277,7 +279,9 @@ func lanChecks(gateway string) []check {
 	if len(privateV4([]string{gateway})) > 0 {
 		return append(cs, via(gateway, refusedByRelay))
 	}
-	if gateway != "" {
+	if a, err := netip.ParseAddr(gateway); err == nil && a.IsLinkLocalUnicast() {
+		cs = append(cs, via(gateway, refusedByRelay))
+	} else if gateway != "" {
 		cs = append(cs, via(gateway, carried))
 	}
 	return append(cs, via(someLAN, refusedByRelay))

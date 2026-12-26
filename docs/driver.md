@@ -419,9 +419,10 @@ warden build --driver firecracker --cpus 8 --memory 8192 .
 `--keep-vms` leaves both VMs running and the slot held, and prints their
 pids; `warden clean --driver firecracker` stops them. The driver ends all the
 same, and `relay.log` with it: what the relay VM's console says after that is
-in `relay.console` alone, in the work directory the line names. It also kills any VMM
-left by a warden that was killed, and removes stale work dirs; the next
-build on a slot kills such leftovers too.
+in `relay.console` alone, in the work directory the line names.
+
+`warden clean` also kills any VMM left by a warden that was killed, and
+removes stale work dirs; the next build on a slot kills such leftovers too.
 
 `warden clean --driver firecracker` first reaps each build whose warden is
 gone, from the state file the driver saved for it: the build's driver

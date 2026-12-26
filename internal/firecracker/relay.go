@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
@@ -134,15 +133,6 @@ const oldRelayFix = "set relay_source to a newer relay release, or remove it to 
 // relayLogName is the relay VM's console in the build's output directory, one
 // of the two files a driver may write there.
 const relayLogName = "relay.log"
-
-// openRelayLog makes relay.log in dir, the build's output directory.
-func openRelayLog(dir string) (*os.File, error) {
-	f, err := os.Create(filepath.Join(dir, relayLogName))
-	if err != nil {
-		return nil, fmt.Errorf("creating the relay VM's log: %w", err)
-	}
-	return f, nil
-}
 
 // relayStopped says how a relay VM ended by itself, state being its VMM's, and
 // what its console said last, which is its own reason: the image's init, or

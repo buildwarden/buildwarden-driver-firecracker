@@ -88,7 +88,8 @@ func TestRelaySettings(t *testing.T) {
 }
 
 // describe lists the relay's five keys for run and doctor, with no flag, and
-// each key's help states its default.
+// each key's help states its default. It lists no other key, and none twice:
+// each one seen leaves help, so what is not in it is one too many.
 func TestDescribeRelayKeys(t *testing.T) {
 	desc, err := Command().Description()
 	if err != nil {
@@ -102,6 +103,8 @@ func TestDescribeRelayKeys(t *testing.T) {
 	for _, k := range desc.Keys {
 		want, ok := help[k.Key]
 		if !ok {
+			t.Errorf("describe lists %s, which is not one of the relay's five keys, "+
+				"each once", k.Key)
 			continue
 		}
 		delete(help, k.Key)

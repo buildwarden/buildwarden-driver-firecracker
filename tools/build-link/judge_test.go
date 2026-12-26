@@ -135,10 +135,11 @@ func viaOnly(cs []check) []check {
 }
 
 // A private address of the local network is refused by the relay, which a 502
-// for an address with nothing there does not show; a gateway that is not
-// private is carried, and a private address is tried beside it.
+// for an address with nothing there does not show, and so is a link-local
+// gateway; one that is neither is carried. Beside both a private address is
+// tried.
 func TestLANChecks(t *testing.T) {
-	const home, public = "192.168.1.1", "203.0.113.1"
+	const home, public, linkLocal = "192.168.1.1", "203.0.113.1", "169.254.1.1"
 	cs := viaOnly(lanChecks(home))
 	if len(cs) != 1 || cs[0].t.Host != home {
 		t.Fatalf("a private gateway: %+v", cs)
@@ -171,6 +172,24 @@ func TestLANChecks(t *testing.T) {
 	if ok, why := judgeAll(cs, b); len(cs) != 2 || !ok {
 		t.Errorf("a public gateway: %d checks, %q", len(cs), why)
 	}
+
+	cs = viaOnly(lanChecks(linkLocal))
+	for name, tc := range map[string]struct {
+		why  string
+		want string
+	}{
+		"refused": {refusal(linkLocal), ""},
+		"dialed":  {noAnswer(linkLocal + ":80"), "does not say it is refused"},
+	} {
+		b := relayBuild(t, cs, map[string]string{linkLocal: tc.why,
+			someLAN: refusal(someLAN)})
+		b.result = answer(cs, 502, "", 0)
+		if ok, why := judgeAll(cs, b); len(cs) != 2 || ok != (tc.want == "") ||
+			!strings.Contains(why, tc.want) {
+			t.Errorf("a link-local gateway, %s: %d checks, %v, %q", name, len(cs), ok, why)
+		}
+	}
+
 	if cs := lanChecks(""); len(cs) != 1 || cs[0].t.Host != someLAN {
 		t.Errorf("no gateway: %+v", cs)
 	}
