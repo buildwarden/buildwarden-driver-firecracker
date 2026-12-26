@@ -21,8 +21,9 @@ import (
 )
 
 // TestDescribe pins what describe reports: the capabilities the driver had
-// when it was linked into warden, its commands and setup's --slots, and the
-// driver repository's issue URL.
+// when it was linked into warden and the relay's one entry it runs, its
+// commands, setup's --slots, and the driver repository's issue URL. The
+// relay's keys are TestDescribeRelayKeys'.
 func TestDescribe(t *testing.T) {
 	d, err := Command().Description()
 	if err != nil {
@@ -41,15 +42,15 @@ func TestDescribe(t *testing.T) {
 	if !c.VM || c.Shell || c.Keep != "running" || !c.Exited ||
 		c.Containerfile != "translate" || !slices.Equal(c.GuestOS, []string{"linux"}) ||
 		!slices.Equal(c.ImageOS, []string{"linux"}) || c.DefaultImageOS != "linux" ||
-		len(c.RelayShapes) != 0 {
+		!slices.Equal(c.RelayShapes, []string{"linux-vm/v1"}) {
 		t.Errorf("capabilities = %+v", c)
 	}
 	if len(d.Flags) != 1 || d.Flags[0].Name != "slots" ||
 		!slices.Equal(d.Flags[0].Commands, []string{"setup"}) {
 		t.Errorf("flags = %+v, want setup's --slots alone", d.Flags)
 	}
-	if len(d.Keys) != 0 || len(d.Ext) != 0 {
-		t.Errorf("keys = %+v, ext = %+v; want none", d.Keys, d.Ext)
+	if len(d.Ext) != 0 {
+		t.Errorf("ext = %+v; want none", d.Ext)
 	}
 }
 

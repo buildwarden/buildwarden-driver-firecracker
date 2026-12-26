@@ -27,7 +27,7 @@ const imageOS = "linux"
 // Command is the firecracker driver as the kit runs it
 // (specs/driver-contract/v1.md): cmd/warden-driver-firecracker's main is
 // drivercmd.Main(firecracker.Command()). Its capabilities are those the
-// driver had when it was linked into warden.
+// driver had when it was linked into warden, and the relay's one entry it runs.
 func Command() *drivercmd.Driver {
 	return &drivercmd.Driver{
 		Describe: drivercmd.Describe{Name: "firecracker", Version: Version,
@@ -35,7 +35,8 @@ func Command() *drivercmd.Driver {
 			Capabilities: drivercmd.Capabilities{VM: true, Keep: "running",
 				Exited: true, Containerfile: "translate",
 				GuestOS: []string{imageOS}, ImageOS: []string{imageOS},
-				DefaultImageOS: imageOS},
+				DefaultImageOS: imageOS,
+				RelayShapes:    []string{relayEntry}},
 			Settings: Settings},
 		Preflight: preflightCommand,
 		Run:       runCommand,
@@ -68,13 +69,17 @@ func runCommand(ctx context.Context, start *driver.Start, host driver.Host) ([]s
 }
 
 // driverOf is the driver and the request of a start message: start.verbose
-// shows both VMs' serial consoles, and the request is requestOf's.
+// shows both VMs' serial consoles, start.settings names the relay and its
+// VM's size, and the request is requestOf's.
 func driverOf(start *driver.Start) (*Driver, *driver.BuildRequest, error) {
 	req, err := requestOf(start)
 	if err != nil {
 		return nil, nil, err
 	}
 	d := New()
+	if d.relay, err = relaySettings(start.Settings); err != nil {
+		return nil, nil, err
+	}
 	d.Verbose = start.Verbose
 	return d, req, nil
 }
@@ -136,8 +141,9 @@ func vmSettings(vm *driver.StartVM) (sharedVM, error) {
 }
 
 // doctorCommand is doctor: the build link, its source and the launcher
-// stamp, then the driver's own checks (Doctor). warden prints ok after it
-// when nothing blocks.
+// stamp, then the driver's own checks (Doctor), then the relay's keys, with
+// nothing downloaded: a relay VM's size that cannot be had is the command's
+// error. warden prints ok after it when nothing blocks.
 func doctorCommand(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
 	return doctorWith(realHost{}, hostLocal, req)
 }
@@ -149,13 +155,21 @@ func doctorWith(h host, local func(net.IP) bool, req *drivercmd.DoctorRequest) (
 	if err != nil {
 		return false, err
 	}
+	relay, err := relaySettings(req.Settings)
+	if err != nil {
+		return false, err
+	}
 	out := stdoutOf(req.Streams)
 	link := vm.link.OrDefault()
 	blocked := driver.ReportBuildLink(out, link, vm.linkSource, LauncherStamps())
 	if doctor(h, out, local, link, vm.dns) {
 		blocked = true
 	}
-	return blocked, nil
+	if hostCheck() != nil {
+		return blocked, nil // refused above, and its memory is not read
+	}
+	_, err = relay.size(nil)
+	return blocked, err
 }
 
 // setupCommand is setup: --slots network slots (RunSetup).

@@ -5,14 +5,16 @@ package firecracker
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
 	"github.com/buildwarden/buildwarden/driver/linuxguest"
-	"github.com/buildwarden/buildwarden/driver/relayvm"
+	"github.com/buildwarden/buildwarden/driver/relaysource"
 	"github.com/buildwarden/buildwarden/relaycfg"
 )
 
@@ -27,7 +29,7 @@ func hostSupported() error {
 // creates anything, which Run makes again, and of the build link what is no
 // slot's (net.ipv4.ip_forward), since a probe takes no slot (DRV-82).
 func (d *Driver) Preflight(req *driver.BuildRequest) error {
-	if _, err := buildPreflight(req); err != nil {
+	if _, err := d.buildPreflight(req); err != nil {
 		return err
 	}
 	return checkForwarding(realHost{})
@@ -42,7 +44,7 @@ func (d *Driver) Preflight(req *driver.BuildRequest) error {
 // they are kept; it returns what it kept.
 func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *driver.Start,
 	host driver.Host) (kept []string, err error) {
-	pre, err := buildPreflight(req)
+	pre, err := d.buildPreflight(req)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +60,10 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 		return nil, err
 	}
 
+	rel, size, err := d.getRelay(ctx, workDir)
+	if err != nil {
+		return nil, err
+	}
 	st, err := d.stage(req, pre, workDir, buildID)
 	if err != nil {
 		return nil, err
@@ -66,13 +72,16 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 		defer st.dlv.remove()
 	}
 
-	r := &run{d: d, req: req, slot: slot, work: workDir}
+	r := &run{d: d, req: req, slot: slot, work: workDir,
+		relayLog: filepath.Join(start.DiagnosticsDir, relayLogName)}
 	defer func() { kept = r.teardown() }()
 
 	if err := bootInOrder(
 		func() error {
-			return r.startRelay(ctx, host, pre, st.relayInitrd, st.env,
-				start.ClaimToken)
+			cfg := relayConfig(slot, rel.Files[relaysource.RelayKernel].Path,
+				rel.Files[relaysource.RelayInitramfs].Path,
+				relayArgs(slot, start.ClaimToken), size)
+			return r.startRelay(ctx, host, cfg, st.env, start.ClaimToken)
 		},
 		func() error { return r.startBuild(st.dlv.boot) },
 	); err != nil {
@@ -85,6 +94,18 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	d.status("running...")
 	host.Wait(ctx)
 	return nil, nil
+}
+
+// getRelay gets the relay's files into workDir and decides its VM's size,
+// before anything is staged or boots.
+func (d *Driver) getRelay(ctx context.Context, workDir string) (*relaysource.Relay,
+	relaysource.VMSize, error) {
+	rel, err := d.relay.get(ctx, workDir, d.status)
+	if err != nil {
+		return nil, relaysource.VMSize{}, err
+	}
+	size, err := d.relay.size(rel)
+	return rel, size, err
 }
 
 // begin takes what a build holds before it stages anything: the build's
@@ -150,13 +171,13 @@ func stateSaver(stateFile string) func(state) error {
 
 // buildPreflight is requestPreflight on this host, after the refusal of a
 // guest other than Linux, plus the refusal of a link a host interface uses.
-func buildPreflight(req *driver.BuildRequest) (*preflighted, error) {
+func (d *Driver) buildPreflight(req *driver.BuildRequest) (*preflighted, error) {
 	if req.GuestOS != "" && req.GuestOS != "linux" {
 		return nil, driver.Fixable("drop --guest-os, or use --driver qemu or hyperv for "+
 			"Windows",
 			"--driver firecracker runs Linux guests only")
 	}
-	pre, err := requestPreflight(realHost{}, hostLocal, req)
+	pre, err := d.requestPreflight(realHost{}, hostLocal, req)
 	if err != nil {
 		return nil, err
 	}
@@ -165,18 +186,15 @@ func buildPreflight(req *driver.BuildRequest) (*preflighted, error) {
 
 // staged is a build's inputs and boot files, ready before any VM starts.
 type staged struct {
-	script      string
-	dlv         *delivery
-	env         *relaycfg.Environment
-	relayInitrd string
+	dlv *delivery
+	env *relaycfg.Environment
 }
 
-// stage readies both VMs' boot files and the environment record, so a missing
-// image or asset fails before a VM boots.
+// stage readies the build VM's boot files and the environment record, so a
+// missing image or asset fails before a VM boots.
 func (d *Driver) stage(req *driver.BuildRequest, pre *preflighted,
 	workDir, buildID string) (*staged, error) {
 	d.status("preparing build environment...")
-	script := req.BuildScript
 	image := linuxguest.RequestImage(req)
 	if image != "" {
 		if err := checkDiskTools(realHost{}); err != nil {
@@ -185,7 +203,8 @@ func (d *Driver) stage(req *driver.BuildRequest, pre *preflighted,
 	} else if err := launcherStamp().Check(); err != nil {
 		return nil, err
 	}
-	dlv, err := deliver(pre.assets, image, workDir, buildID, script, req.Link())
+	dlv, err := deliver(pre.assets, image, workDir, buildID, req.BuildScript,
+		req.Link())
 	if err != nil {
 		return nil, err
 	}
@@ -194,12 +213,7 @@ func (d *Driver) stage(req *driver.BuildRequest, pre *preflighted,
 		dlv.remove()
 		return nil, fmt.Errorf("describing build environment: %w", err)
 	}
-	initrd, err := relayvm.RelayInitrd(pre.assets.RelayInitramfs, workDir, "amd64")
-	if err != nil {
-		dlv.remove()
-		return nil, fmt.Errorf("composing relay initrd: %w", err)
-	}
-	return &staged{script: script, dlv: dlv, env: env, relayInitrd: initrd}, nil
+	return &staged{dlv: dlv, env: env}, nil
 }
 
 // run is one build's VMs on its slot, for teardown.
@@ -209,19 +223,29 @@ type run struct {
 	slot         Slot
 	work         string
 	relay, build *vmm
+	// relayLog is the path of relay.log, and log the file once it is open.
+	relayLog string
+	log      *os.File
 	// stops stop the watches of the VMs' exits.
 	stops []func()
 }
 
-// startRelay boots the relay VM with the claim token and reports it at the
-// slot's relay address (Decision 5), watching for its exit, which warden
-// takes as the claim's end when the claim is in progress.
-func (r *run) startRelay(ctx context.Context, host driver.Host, pre *preflighted,
-	initrd string, env *relaycfg.Environment, token string) error {
+// startRelay boots the relay VM as cfg says, its console kept in relay.log
+// (LINUXVM-21) with the claim token replaced, and reports it at the slot's
+// relay address (Decision 5), watching for its exit, which warden takes as
+// the claim's end when the claim is in progress.
+func (r *run) startRelay(ctx context.Context, host driver.Host, cfg vmConfig,
+	env *relaycfg.Environment, token string) error {
 	r.d.status(fmt.Sprintf("starting relay on slot %d...", r.slot))
-	cfg := relayConfig(r.slot, pre.assets.Kernel, initrd, relayArgs(r.slot, token))
 	var err error
-	if r.relay, err = startVMM(r.work, "relay", cfg, r.d.Verbose, r.req.KeepVMs); err != nil {
+	if r.log, err = os.Create(r.relayLog); err != nil {
+		return fmt.Errorf("creating the relay VM's log: %w", err)
+	}
+	if r.relay, err = startVMM(r.work, vmSpec{name: "relay", cfg: cfg, keep: r.req.KeepVMs,
+		out: newConsole("relay", token, r.d.vmOutputs("relay", r.log)...),
+		ended: func(v *vmm) string {
+			return relayStopped(v.cmd.ProcessState, v.out, r.relayLog)
+		}}); err != nil {
 		return err
 	}
 	if err := writePidFile(r.slot, r.relay); err != nil {
@@ -235,15 +259,24 @@ func (r *run) startRelay(ctx context.Context, host driver.Host, pre *preflighted
 			BuildLink:   r.req.Link().Claim(),
 			UpstreamDNS: driver.UpstreamDNS(r.req.DNS)},
 		GuestOS:     "linux",
-		OldRelayFix: driver.OldRelayFix,
+		OldRelayFix: oldRelayFix,
 	})
 }
 
-// watch reports v's exit through host as which's, with v's last console
-// lines; teardown stops the watch first.
+// vmOutputs are where the console of the VM name goes: outs and, verbose,
+// stderr, each line with the VM's name.
+func (d *Driver) vmOutputs(name string, outs ...io.Writer) []io.Writer {
+	if d.Verbose {
+		outs = append(outs, &prefixWriter{prefix: "[" + name + "] ", w: os.Stderr})
+	}
+	return outs
+}
+
+// watch reports v's exit through host as which's, with what it says of it;
+// teardown stops the watch first.
 func (r *run) watch(host driver.Host, which driver.ExitedPart, v *vmm) {
 	r.stops = append(r.stops, driver.WatchExit(host, which, v.done, func() string {
-		return vmExitDetail(v)
+		return v.ended(v)
 	}))
 }
 
@@ -253,8 +286,10 @@ func (r *run) startBuild(boot buildBoot) error {
 	cpus := driver.OrDefault(r.req.CPUs, buildVCPUs)
 	mem := driver.OrDefault(r.req.MemoryMB, buildMemoryMB)
 	var err error
-	if r.build, err = startVMM(r.work, "build", buildConfig(r.slot, boot, cpus, mem),
-		r.d.Verbose, r.req.KeepVMs); err != nil {
+	if r.build, err = startVMM(r.work, vmSpec{name: "build",
+		cfg: buildConfig(r.slot, boot, cpus, mem), keep: r.req.KeepVMs,
+		out: newConsole("build", "", r.d.vmOutputs("build")...), ended: buildStopped,
+	}); err != nil {
 		return err
 	}
 	if err := writePidFile(r.slot, r.relay, r.build); err != nil {
@@ -263,8 +298,8 @@ func (r *run) startBuild(boot buildBoot) error {
 	return nil
 }
 
-// vmExitDetail says that v's VM stopped, with its last console lines.
-func vmExitDetail(v *vmm) string {
+// buildStopped says that v, the build VM, stopped, with its last console lines.
+func buildStopped(v *vmm) string {
 	what := fmt.Sprintf("the %s VM stopped", v.name)
 	tail := consoleTail(v.console, 20)
 	if tail == "" {
@@ -279,17 +314,24 @@ func indent(s string) string {
 
 // teardown stops the exit watches, then stops both VMs and clears the slot's
 // pid file (ORCH-04), or with --keep-vms leaves them running, the slot held
-// by their pid file, says how to stop them, and returns what it left.
+// by their pid file, says how to stop them, and returns what it left. Either
+// way relay.log has all the relay VM's console holds by then.
 func (r *run) teardown() (kept []string) {
 	for _, stop := range r.stops {
 		stop()
 	}
+	defer func() {
+		if r.log != nil {
+			_ = r.log.Close()
+		}
+	}()
 	if r.req.KeepVMs {
 		var ids []string
 		for _, v := range []*vmm{r.relay, r.build} {
 			if v == nil {
 				continue
 			}
+			v.detach()
 			ids = append(ids, fmt.Sprintf("%s %d", v.name, v.rec.pid))
 			kept = append(kept, fmt.Sprintf("the %s VM running on slot %d (pid %d)",
 				v.name, r.slot, v.rec.pid))

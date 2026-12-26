@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/buildlink"
-	"github.com/buildwarden/buildwarden/driver/relayvm"
 )
 
 // minVersion is the pinned Firecracker release (Phase 0 spike): it has the
@@ -26,11 +27,25 @@ const assetsFix = "build them in buildwarden-driver-firecracker with make assets
 
 const setupFix = "sudo warden setup --driver firecracker (re-run it after a reboot)"
 
-// assets are the driver's boot files (relayvm.Firecracker).
+// assets are the build VM's boot files. The relay's come with its release.
 type assets struct {
 	Kernel         string
-	RelayInitramfs string
 	BuildInitramfs string
+}
+
+// The assets, as make assets puts them beside the driver: the pinned guest
+// kernel, which every build boots, and the direct-boot initramfs (launcher
+// only).
+const (
+	buildKernel = "firecracker-vmlinux"
+	buildInitrd = "firecracker-build-initramfs.cpio.gz"
+)
+
+// assetsDir is the directory of the running driver, where its assets are;
+// tests replace it.
+var assetsDir = func() (string, error) {
+	exe, err := os.Executable()
+	return filepath.Dir(exe), err
 }
 
 // rebuildLauncher is the one-time rebuild of the direct-boot launcher
@@ -42,8 +57,8 @@ const rebuildLauncher = "make assets in buildwarden-driver-firecracker"
 func launcherStamp() driver.LauncherStamp {
 	st := driver.LauncherStamp{What: "firecracker direct-boot launcher initramfs",
 		Rebuild: rebuildLauncher}
-	if p, ok := relayvm.Find(relayvm.Firecracker); ok {
-		st.Path = relayvm.StampPath(relayvm.Firecracker[2], p[2])
+	if a, err := findAssets(); err == nil {
+		st.Path = a.BuildInitramfs + ".link-channel"
 	}
 	return st
 }
@@ -54,14 +69,24 @@ func LauncherStamps() []driver.LauncherStamp {
 	return []driver.LauncherStamp{launcherStamp()}
 }
 
+// findAssets finds the build VM's kernel and direct-boot initramfs beside the
+// driver, and in no other place: the kit's own lookup asks for the Go relay's
+// initramfs too.
 func findAssets() (assets, error) {
-	p, ok := relayvm.Find(relayvm.Firecracker)
-	if !ok {
-		return assets{}, driver.Fixable(assetsFix,
-			"firecracker boot assets (vmlinux, relay and direct-boot initramfs) not "+
-				"found")
+	dir, err := assetsDir()
+	if err != nil {
+		return assets{}, fmt.Errorf("finding the driver's own directory: %w", err)
 	}
-	return assets{Kernel: p[0], RelayInitramfs: p[1], BuildInitramfs: p[2]}, nil
+	a := assets{Kernel: filepath.Join(dir, buildKernel),
+		BuildInitramfs: filepath.Join(dir, buildInitrd)}
+	for _, p := range []string{a.Kernel, a.BuildInitramfs} {
+		if _, err := os.Stat(p); err != nil {
+			return assets{}, driver.Fixable(assetsFix,
+				"firecracker boot assets (vmlinux and direct-boot initramfs) not "+
+					"found")
+		}
+	}
+	return a, nil
 }
 
 // parseVersion reads `firecracker --version` ("Firecracker v1.17.0").
@@ -228,13 +253,18 @@ func preflight(h host, local func(net.IP) bool, link buildlink.Link,
 	return &preflighted{assets: a, slots: slots, resolvers: dns}, nil
 }
 
-// requestPreflight is preflight for req's build link and [vm] dns (req.DNS).
-// It replaces req.DNS with the resolvers it chose, which the claim carries as
-// upstream_dns.
-func requestPreflight(h host, local func(net.IP) bool,
+// requestPreflight is preflight for req's build link and [vm] dns (req.DNS),
+// plus the refusal of a relay VM's size this host or Firecracker cannot give,
+// of which the release's own figure is judged once the release is here
+// (getRelay). It replaces req.DNS with the resolvers it chose, which the claim
+// carries as upstream_dns.
+func (d *Driver) requestPreflight(h host, local func(net.IP) bool,
 	req *driver.BuildRequest) (*preflighted, error) {
 	pre, err := preflight(h, local, req.Link(), req.DNS)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := d.relay.size(nil); err != nil {
 		return nil, err
 	}
 	req.DNS = pre.resolvers
