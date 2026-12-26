@@ -27,8 +27,10 @@ frozen; `warden driver list` shows which runs
 - For disk-image builds: `qemu-img` (`qemu-utils`) and `genisoimage` or
   `mkisofs`
 - An upstream DNS server that is not on the host itself (see below)
-- `warden` 0.7.0-dev.8 or later, which knows the relay's keys; `make build`
-  builds the one at the kit pin
+- `warden` later than 0.7.0-dev.8: that one and any older one refuse the
+  driver, whose `describe` states its host, its guest and the program
+  `firecracker` in fields they do not know. `make build` builds one at the kit
+  pin
 - Memory for both VMs of each build that runs at once: by default 4096 MiB
   for the build VM and 512 MiB for [the relay's](#the-relay), which was 256
   before the driver ran a relay release. With 16 slots busy the relays alone
