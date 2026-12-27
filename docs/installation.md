@@ -25,7 +25,8 @@ sudo apt install iproute2 nftables iptables qemu-utils genisoimage
 Building needs Go (the version `go.mod` names), `curl`, `cpio`, `gzip`, `tar`,
 `xz`, `sha256sum`, `make`, `gcc`, `flex`, `bison`, `bc`, `libelf-dev` and
 `libssl-dev`, and the first time the network: `make build` downloads the guest
-kernel's source and busybox once, and compiles the kernel, which takes minutes.
+kernel's source and busybox once, and compiles the kernel, which takes
+about eight minutes on four CPUs.
 
 ## First-time setup
 
@@ -41,9 +42,10 @@ dist/warden driver list                           # firecracker: beside warden
 it. The relay is not built: the first build downloads the driver's relay release
 into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
 [The relay](driver.md#the-relay).
-The driver is one file: to install it elsewhere, copy it beside
-another `warden` or into a directory on `PATH`. Under `sudo` the same lookup
-holds, so `sudo dist/warden setup` runs the same driver.
+The driver is one file, about 65 MB, of which the guest kernel is 45: to
+install it elsewhere, copy it beside another `warden` or into a directory on
+`PATH`. Under `sudo` the same lookup holds, so `sudo dist/warden setup` runs the
+same driver.
 
 The slots do not survive a reboot; the [driver's guide](driver.md#setup)
 shows a systemd unit that re-creates them at boot. Setup refuses, with the
