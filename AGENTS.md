@@ -29,7 +29,8 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 | The binary's `main` | [`cmd/warden-driver-firecracker/`](cmd/warden-driver-firecracker/) |
 | The driver: its commands for the kit, run, reap, doctor, setup, images, clean | [`internal/firecracker/`](internal/firecracker/); `command.go` maps the contract's commands |
 | The relay it runs: the pinned release, its keys, its VM's size, its console | `internal/firecracker/relay.go`, `console.go`; the release is [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay)'s |
-| The build VM's kernel and the direct-boot initramfs | [`tools/firecracker-vm/`](tools/firecracker-vm/), built by `make assets` |
+| The guest files the driver embeds (the build VM's kernel, the direct-boot initramfs and its stamp, `warden-io`) | [`internal/firecracker/guestfiles/`](internal/firecracker/guestfiles/), written there untracked by `make assets`, which `make build` runs; nothing else finds a guest file, and a test in `cmd/warden-driver-firecracker` checks that no file names a lookup of the kit's |
+| The build VM's kernel and the direct-boot initramfs, and their pins | [`tools/firecracker-vm/`](tools/firecracker-vm/); when a kernel pin moves, its `output/kernel.config` is checked in as `kernel.config` |
 | The native proof of the build link (DRV-83) | [`tools/build-link/`](tools/build-link/), built by `make build-link` |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
 | The kit, `warden`, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
@@ -47,15 +48,15 @@ the driver, linked into `warden`, until its removal; changes are made here.
 live processes (Linux), the relay's keys, size, console and end over a program
 in Firecracker's place (Linux), `tools/build-link`'s verdicts, and the kernel
 config. CI also runs `make lint` for
-Linux, macOS and Windows, `make build`, and the driver contract's static tier
-(`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`).
+Linux, macOS and Windows, `make build`, which compiles the guest kernel, `make
+test-assets`, which checks the four files embedded, and the driver contract's
+static tier (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier
+static"`).
 
 How `linux-kvm` validates, from this repository at the pushed head, with no
-other `warden-driver-firecracker` on `PATH`, after `make build` and `make
-assets` (which may change `tools/firecracker-vm/kernel.config` by the host's
-gcc: `git checkout` it at the end), with `dist/warden`. Every case runs
-unattended; a session that cannot run `sudo` gives the step back with the
-reason. `$S` is a scratch directory outside the worktree. A build with keys
+other `warden-driver-firecracker` on `PATH`, after `make build`, with
+`dist/warden`. Every case runs unattended; a session that cannot run `sudo`
+gives the step back with the reason. `$S` is a scratch directory outside the worktree. A build with keys
 set takes them from a file, `--config $S/<case>.toml`.
 
 1. Setup and doctor: `sudo dist/warden setup --driver firecracker --slots 2`,
@@ -92,14 +93,17 @@ set takes them from a file, `--config $S/<case>.toml`.
    its clone at the version `go.mod` requires, there `make build` and `make
    relay-vm ARCH=x86_64 NO_MODULES=1`, then into its `dist/`, copy
    `tools/relay-vm/output/x86_64/initramfs.cpio.gz` as
-   `firecracker-relay-initramfs.cpio.gz`, and from this repository's `dist/`
-   `firecracker-vmlinux`, `firecracker-build-initramfs.cpio.gz` and its
-   `.link-channel`. They differ only by the relay (the download line,
+   `firecracker-relay-initramfs.cpio.gz`, and from this repository's
+   `internal/firecracker/guestfiles/` `vmlinux` as `firecracker-vmlinux`,
+   `initramfs.cpio.gz` as `firecracker-build-initramfs.cpio.gz` and
+   `link-channel` as `firecracker-build-initramfs.cpio.gz.link-channel`. They
+   differ only by the relay (the download line,
    `relay.log`, the relay VM's own refusals and size, and what a build
    reaches through it) and the binary's own changes (the driver list's line,
    doctor's final `ok`, the kit's error prefix, clean's reaping of dead
-   builds, the fix texts naming `make assets`, the assets error's own words,
-   the bug URL, `image list` printing firecracker's line before the linked
+   builds, the fix texts naming `make build`, doctor's `guest files` line and
+   its refusal's own words, the kernel's and initramfs's lines of `image
+   verify`, the bug URL, `image list` printing firecracker's line before the linked
    drivers' while any of them has a cached image, setup's line of the slots it
    removed, and the build link: the per-build check, doctor's `build link:`
    lines and host firewall posture line, setup's repair of a slot and its
@@ -144,12 +148,32 @@ set takes them from a file, `--config $S/<case>.toml`.
     (`time -p`), at `git merge-base HEAD origin/program/componentization` and
     at the head, on the same slots with nothing else running, after one build
     of each that is not counted. The first is a worktree of this repository at
-    that commit, after `make build` there; its `dist/` gets the head's
-    `firecracker-vmlinux`, `firecracker-build-initramfs.cpio.gz` and
-    `.link-channel` where `tools/firecracker-vm` builds the same (else `make
-    assets` there) and, where that commit still ran the Go relay (its
-    `Makefile` builds `warden-relay-linux-amd64`), case 5's
-    `firecracker-relay-initramfs.cpio.gz`.
+    that commit, after `make build` there. Where that commit still read its
+    guest files from `dist/` (its `Makefile` writes `dist/firecracker-vmlinux`),
+    its `dist/` gets the head's under the names of case 5, where
+    `tools/firecracker-vm` builds the same (else `make assets` there); where it
+    still ran the Go relay (its `Makefile` builds `warden-relay-linux-amd64`),
+    also case 5's `firecracker-relay-initramfs.cpio.gz`.
+11. One file:
+    - After `make build` alone, copy the driver into an empty directory and
+      `warden` into another, neither with a source tree above it. With the
+      driver's directory first on `PATH`, and no `go` there: `doctor` ends with
+      `ok`; a direct-boot build and an Ubuntu 24.04 build pass, with `warden
+      inspect`. Each `driver.json` names that copy, and its directory still
+      holds one file. The kernel's digest in both records, the initrd's in the
+      direct-boot one and `warden-io`'s in both seeds are those of `vmlinux`,
+      `initramfs.cpio.gz` and `warden-io` in `internal/firecracker/guestfiles/`.
+    - The same two builds with junk files beside the driver named
+      `firecracker-vmlinux`, `firecracker-build-initramfs.cpio.gz`,
+      `firecracker-build-initramfs.cpio.gz.link-channel` and
+      `warden-io-linux-amd64`, and above it a `go.mod` that declares
+      buildwarden's module: both pass, with the same digests.
+    - After these, `warden image verify --driver firecracker` names no build's
+      work directory.
+    - A driver made by plain `go build ./cmd/warden-driver-firecracker` is
+      refused by a build, and `doctor` fails on its `guest files` line, both
+      with `this warden-driver-firecracker was built without its guest files`
+      and its fix, and no Firecracker starts.
 
 At the end the host's own slots are put back as they were found (its
 `warden-firecracker.service`, or `setup` with their number), and `sudo

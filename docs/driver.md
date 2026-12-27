@@ -17,7 +17,9 @@ through the driver contract. `warden` finds it on `PATH`, else beside
 itself, and then runs it in place of the copy linked into `warden`, which is
 frozen; `warden driver list` shows which runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
-[Installation](installation.md) builds it with `warden` beside it.
+[Installation](installation.md) builds it with `warden` beside it. It is one
+file: what it puts into a build VM is embedded in it when it is built
+([Guest files](#guest-files)), so it can be copied anywhere by itself.
 
 ## Requirements
 
@@ -38,25 +40,44 @@ frozen; `warden driver list` shows which runs
 
 arm64 hosts are not supported yet.
 
-## Boot assets
+## Guest files
 
-The build VM boots a pinned guest kernel (Linux 6.1 LTS with every feature
-built in) and, for a direct-boot build, a small initramfs. Build them once, in
-this repository:
+Every build VM boots a pinned guest kernel (Linux 6.1 LTS with every feature
+built in), a direct-boot build a small initramfs too, and each runs
+`warden-io`. Build the driver, on an x86_64 Linux host, in this repository:
 
 ```sh
-make assets
+make build
 ```
 
-It builds the kernel (`tools/firecracker-vm/build-kernel.sh`) and the
-direct-boot initramfs (`tools/firecracker-vm/build-initramfs.sh`), and puts
-them in `dist/` beside `warden-driver-firecracker`: `firecracker-vmlinux` and
-`firecracker-build-initramfs.cpio.gz`, with the launcher's link-channel stamp
-as `firecracker-build-initramfs.cpio.gz.link-channel`. The driver finds them
-beside its own executable only; keep the three files with it when you move
-it. The guest binary it stages, `warden-io-linux-amd64`, is found beside it
-too; `make build` writes it. There is nothing to build for the relay: the
-driver takes [a release of it](#the-relay).
+It makes the driver's four guest files and embeds them in
+`dist/warden-driver-firecracker`:
+
+- the kernel (`tools/firecracker-vm/build-kernel.sh`), compiled from kernel.org's
+  source. The first build takes minutes; a later one in the same tree only
+  links it again;
+- the direct-boot initramfs, which holds only the launcher, and its
+  link-channel stamp (`tools/firecracker-vm/build-initramfs.sh`);
+- `warden-io`, from the kit pin.
+
+`make assets` makes the four files alone. The driver takes them from itself and
+looks nowhere else: not beside itself, in a cache or in a source tree. One
+built without them, by a plain `go build`, refuses every build, and `doctor`
+fails on it:
+
+```
+[warden] ERROR: this warden-driver-firecracker was built without its guest files
+  To fix: build it with 'make build' in buildwarden-driver-firecracker, which embeds them
+```
+
+There is nothing to build for the relay: the driver takes
+[a release of it](#the-relay).
+
+A build boots copies of these files that the driver writes into the build's
+work directory, which go with it. So `warden inspect --verify-disks` shows the
+kernel, and a direct-boot build's initramfs, as `[missing]` after the build,
+unless it ran with `--keep-vms`. That is no failure: the ledger holds their
+digests, and `warden image verify` does not list them.
 
 ## The relay
 
@@ -252,9 +273,8 @@ What the build could reach, and what keeps it from it:
 - **Another build**: its slot's bridge, TAPs and relay. A frame crosses a
   bridge only between its own two ports, the relay's upstream TAP routes only
   out of the uplink, and a slot's conntrack zone is its own. The guest
-  disk, its seed, the direct-boot initramfs and the relay's files are made for
-  each build and gone
-  at its teardown; a build kept with `--keep-vms` holds its slot until
+  disk, its seed, the copies of the guest kernel and the direct-boot initramfs,
+  and the relay's files are made for each build and gone at its teardown; a build kept with `--keep-vms` holds its slot until
   `warden clean`.
 - **The build's paths**: the one NIC; no vsock, MMDS, API socket or shared
   directory; the console is output the driver only reads.

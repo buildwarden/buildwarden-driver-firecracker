@@ -1,8 +1,7 @@
 // Command warden-driver-firecracker is the firecracker driver
 // (specs/driver-contract/v1.md in buildwarden/buildwarden): warden runs it to
 // build in Firecracker microVMs on a Linux KVM host. warden finds it on PATH
-// or beside itself, and it finds its boot assets and guest binary beside
-// itself.
+// or beside itself. It is one file: make build embeds its guest files in it.
 package main
 
 import (

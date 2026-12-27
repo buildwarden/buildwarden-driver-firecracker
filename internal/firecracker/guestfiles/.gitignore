@@ -1,0 +1,5 @@
+# What make assets writes here, for the driver to embed.
+/warden-io
+/vmlinux
+/initramfs.cpio.gz
+/link-channel

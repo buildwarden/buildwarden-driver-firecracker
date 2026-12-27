@@ -4,8 +4,9 @@
 # kernel-required.config built in. The kernel loads no modules.
 #
 # Output: tools/firecracker-vm/output/vmlinux (uncompressed, for Firecracker)
-#         tools/firecracker-vm/kernel.config (the resolved config; check it in
-#         when a pin moves, since kernel_config_test.go reads it)
+#         tools/firecracker-vm/output/kernel.config (the resolved config; copy
+#         it over tools/firecracker-vm/kernel.config and check that in when a
+#         pin moves, since kernel_config_test.go reads it)
 #
 # Dependencies: curl, tar, xz, sha256sum, make, gcc, flex, bison, bc,
 #               libelf-dev, libssl-dev
@@ -16,6 +17,13 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUTPUT_DIR="$SCRIPT_DIR/output"
 CACHE_DIR="$SCRIPT_DIR/.cache"
+
+# The compiler is the host's own.
+if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
+	echo "error: the guest kernel is built on an x86_64 Linux host, the one kind the" >&2
+	echo "driver runs on; this is $(uname -s) $(uname -m)" >&2
+	exit 1
+fi
 
 KERNEL_VERSION="6.1.191"
 KERNEL_SHA256="02f15b77d213e15607923832ef9382e2414ea90df6c007f15a910e139645c35d" # kernel.org sha256sums.asc
@@ -70,9 +78,11 @@ fi
 echo "Building vmlinux ($KERNEL_VERSION)..."
 make -s -j"$(nproc)" vmlinux
 cp vmlinux "$OUTPUT_DIR/vmlinux"
-cp .config "$SCRIPT_DIR/kernel.config"
+# Not over the tracked file: the config names this host's gcc, and make build
+# runs this script, so every build would leave the tree changed.
+cp .config "$OUTPUT_DIR/kernel.config"
 
 echo ""
 echo "Firecracker guest kernel $KERNEL_VERSION (x86_64):"
 echo "  vmlinux: $OUTPUT_DIR/vmlinux ($(du -h "$OUTPUT_DIR/vmlinux" | cut -f1))"
-echo "  config:  $SCRIPT_DIR/kernel.config"
+echo "  config:  $OUTPUT_DIR/kernel.config"

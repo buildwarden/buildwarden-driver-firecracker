@@ -92,7 +92,7 @@ func start(out string) (*prog, error) {
 		}
 		if _, err := os.Stat(abs); err != nil {
 			return nil, fmt.Errorf("%s is missing: run make build build-link "+
-				"(and make assets) in the repository first", name)
+				"in the repository first", name)
 		}
 		*path = abs
 	}

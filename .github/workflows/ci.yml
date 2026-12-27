@@ -59,9 +59,12 @@ jobs:
           go-version-file: go.mod
       - run: make test
 
+  # make build compiles the guest kernel the driver embeds, so one job has
+  # everything that needs the driver: its build, the check of what it embeds,
+  # and the suite's static tier, at the kit pin (TEST-05).
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,27 +72,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y bc bison cpio flex libelf-dev libssl-dev
       - run: make build
+      - run: ls -l dist internal/firecracker/guestfiles # how large the driver is
       - run: dist/warden-driver-firecracker describe
+      - run: make test-assets
       - run: make build-link
-
-  # The suite's static tier, at the kit pin, against the driver binary
-  # make build wrote (TEST-05).
-  conformance:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: make build
       - run: make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
 
   ci-ok:
-    needs: [lint, test, build, conformance]
+    needs: [lint, test, build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
