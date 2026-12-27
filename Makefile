@@ -18,11 +18,16 @@ GUESTFILES := internal/firecracker/guestfiles
 # dist/warden-driver-firecracker, one file with its guest files inside, and
 # from the pin dist/warden, which finds the driver beside itself, both without
 # cgo. The relay is not built: the driver takes a release of it
-# (docs/driver.md, "The relay"). It sets no version: the driver says dev.
+# (docs/driver.md, "The relay"). VERSION is the driver's version, which a
+# release gives (docs/releasing.md); unset, the driver says dev. -trimpath
+# leaves the builder's paths out of the driver.
+VERSION ?=
+VERSION_FLAGS := $(if $(VERSION),-ldflags "-X \
+	github.com/buildwarden/buildwarden-driver-firecracker/internal/firecracker.Version=$(VERSION)")
 build: assets
 	@mkdir -p dist
-	CGO_ENABLED=0 go build -tags guestfiles -o dist/warden-driver-firecracker$(EXE) \
-		./cmd/warden-driver-firecracker
+	CGO_ENABLED=0 go build -tags guestfiles -trimpath $(VERSION_FLAGS) \
+		-o dist/warden-driver-firecracker$(EXE) ./cmd/warden-driver-firecracker
 	CGO_ENABLED=0 go build -o dist/warden$(EXE) $(KIT)/cmd/warden
 
 # The native proof of the build link (DRV-83): dist/build-link, run as

@@ -1,8 +1,8 @@
 # Installation
 
-The driver runs on an x86_64 Linux host with KVM. It is built from this
-repository with `warden` beside it, both at the kit pin: the version of
-`github.com/buildwarden/buildwarden` that `go.mod` requires.
+The driver runs on an x86_64 Linux host with KVM. It is one file, which a
+[release](#from-a-release) has ready, or which is
+[built from this repository](#from-source).
 
 ## Prerequisites
 
@@ -22,45 +22,84 @@ sudo install -m 0755 release-$v-x86_64/firecracker-$v-x86_64 /usr/local/bin/fire
 sudo apt install iproute2 nftables iptables qemu-utils genisoimage
 ```
 
+## From a release
+
+It needs `warden` v0.7.0-dev.9 or later, and no Go. Take the driver from the
+[releases](https://github.com/buildwarden/buildwarden-driver-firecracker/releases),
+and its registry entry, which has its digest:
+
+```sh
+version=v1.0.0-dev.1
+base=https://github.com/buildwarden/buildwarden-driver-firecracker/releases/download/$version
+curl -fLO $base/warden-driver-firecracker-linux-amd64
+curl -fLO $base/registry-entry-firecracker-linux-amd64.json
+grep "sha256:$(sha256sum warden-driver-firecracker-linux-amd64 | cut -d' ' -f1)\"" registry-entry-firecracker-linux-amd64.json
+```
+
+The last line prints the entry's `location` when the file has the digest there,
+and nothing when it has not. The digest shows that the file is the one released,
+not who made it: nothing is signed. Then save the file as
+`warden-driver-firecracker` beside `warden`, where `sudo warden` finds it too:
+`sudo` has a `PATH` of its own.
+
+```sh
+sudo install -m 0755 warden-driver-firecracker-linux-amd64 \
+  "$(dirname "$(command -v warden)")/warden-driver-firecracker"
+warden driver list        # firecracker: this file, not "linked", warden's old copy
+```
+
+Then do the [first-time setup](#first-time-setup).
+
+## From source
+
+This builds the driver with `warden` beside it, both at the kit pin: the version
+of `github.com/buildwarden/buildwarden` that `go.mod` requires.
+
 Building needs Go (the version `go.mod` names), `curl`, `cpio`, `gzip`, `tar`,
 `xz`, `sha256sum`, `make`, `gcc`, `flex`, `bison`, `bc`, `libelf-dev` and
 `libssl-dev`, and the first time the network: `make build` downloads the guest
 kernel's source and busybox once, and compiles the kernel, which takes
 about eight minutes on four CPUs.
 
-## First-time setup
-
 ```sh
-make build                                        # dist/: the driver, with its guest files, and warden
-sudo dist/warden setup --driver firecracker       # network slots (each boot)
-sudo dist/warden doctor --driver firecracker      # every part of the build link
-dist/warden doctor --driver firecracker
-dist/warden driver list                           # firecracker: beside warden
+make build                       # dist/: the driver, with its guest files, and warden
+dist/warden driver list          # firecracker: beside warden
 ```
 
 `dist/warden` finds `dist/warden-driver-firecracker` beside itself and runs
-it. The relay is not built: the first build downloads the driver's relay release
-into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
-[The relay](driver.md#the-relay).
+it; the commands below that say `warden` are then `dist/warden`.
 The driver is one file, about 65 MB, of which the guest kernel is 45: to
 install it elsewhere, copy it beside another `warden` or into a directory on
 `PATH`. Under `sudo` the same lookup holds, so `sudo dist/warden setup` runs the
-same driver.
+same driver. It says that its version is `dev`; `make build VERSION=<version>`
+gives it another.
+
+## First-time setup
+
+```sh
+sudo warden setup --driver firecracker       # network slots (each boot)
+sudo warden doctor --driver firecracker      # every part of the build link
+warden doctor --driver firecracker
+```
 
 The slots do not survive a reboot; the [driver's guide](driver.md#setup)
 shows a systemd unit that re-creates them at boot. Setup refuses, with the
 fix, when the host's `FORWARD` policy is `ACCEPT`, when firewalld is running
 and does not put the slots' upstream TAPs in its trusted zone, and while any
 slot is in use by a build or by VMs a `--keep-vms` build left running. Run
-`sudo dist/warden doctor --driver firecracker` too: only root checks every
+`sudo warden doctor --driver firecracker` too: only root checks every
 part of the [build link](driver.md#the-build-link).
 
 Optionally cache the default disk image before the first build, so that
 build does not pay for the download and conversion:
 
 ```sh
-dist/warden image prepare --driver firecracker   # ubuntu:24.04
+warden image prepare --driver firecracker   # ubuntu:24.04
 ```
+
+The first build downloads the driver's relay release into `~/.cache/warden`. For
+a host with no way to it, see `relay_source` in
+[The relay](driver.md#the-relay).
 
 The relay needs a DNS server that is not on the host itself. A host whose only
 resolver is local (a resolver-less systemd-resolved stub, a local dnsmasq, or
@@ -77,7 +116,8 @@ setup after each restart.
 
 A build refuses a direct-boot launcher initramfs whose link-channel stamp is
 missing or stale, and `warden doctor --driver firecracker` reports it, naming
-the rebuild: `make build` in this repository.
+the rebuild: `make build` in this repository. A release's driver always has the
+right one.
 
 A driver from before it was one file read `firecracker-vmlinux`,
 `firecracker-build-initramfs.cpio.gz`, its `.link-channel` and
@@ -89,6 +129,7 @@ A driver from before it ran a relay release left
 `firecracker-relay-initramfs.cpio.gz` and `warden-relay-linux-amd64` in
 `dist/`: nothing reads them, and they can be removed.
 
-A `warden` that finds no `warden-driver-firecracker` runs the copy of the
-driver linked into it, which is frozen and gets no changes. Put this
-repository's driver beside `warden`, or on `PATH`, to run it instead.
+`warden` also has an old copy of the firecracker driver compiled into it, which
+is frozen and gets no changes. It runs that copy only when it finds no
+`warden-driver-firecracker`. Put this repository's driver beside `warden`, or on
+`PATH`, to run it instead.

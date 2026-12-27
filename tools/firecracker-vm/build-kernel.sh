@@ -25,6 +25,8 @@ if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
 	exit 1
 fi
 
+# A pin moves with its source, in the files sources and source-offer.txt, which
+# every release offers; a test holds the three together.
 KERNEL_VERSION="6.1.191"
 KERNEL_SHA256="02f15b77d213e15607923832ef9382e2414ea90df6c007f15a910e139645c35d" # kernel.org sha256sums.asc
 FIRECRACKER_VERSION="v1.17.0"
