@@ -94,8 +94,8 @@ func doctor(h host, out io.Writer, local func(net.IP) bool, link buildlink.Link,
 	}
 	r.check("/dev/kvm", checkBuildKVM(h))
 	r.check("firecracker", checkFirecracker(h))
-	_, err := findAssets()
-	r.check("boot assets", err)
+	_, err := guestFiles()
+	r.check("guest files", err)
 	r.warn("disk-image builds (qemu-img, genisoimage)", checkDiskTools(h))
 	slots, err := checkSlots(h)
 	r.check("network slots owned by this user: "+fmtSlots(slots), err)

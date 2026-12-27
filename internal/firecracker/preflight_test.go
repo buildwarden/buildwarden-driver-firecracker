@@ -49,6 +49,7 @@ func fixOf(t *testing.T, err error) string {
 // (UX-04), in the order a user would fix them.
 func TestPreflightMessages(t *testing.T) {
 	supportedHost(t)
+	haveGuestFiles(t)
 	ok := func() *fakeHost {
 		h := newFakeHost().withSlots(2, 1000)
 		h.files["/dev/kvm"] = ""
@@ -92,9 +93,7 @@ func TestPreflightMessages(t *testing.T) {
 // and [vm] dns itself, with no host resolv.conf to read, when it is set.
 func TestRequestPreflightDNS(t *testing.T) {
 	supportedHost(t)
-	prev := assetsCheck
-	assetsCheck = func() (assets, error) { return assets{}, nil }
-	t.Cleanup(func() { assetsCheck = prev })
+	haveGuestFiles(t)
 	h := newFakeHost().withSlots(1, 1000)
 	h.files["/dev/kvm"] = ""
 	h.outputs["firecracker --version"] = "Firecracker v1.17.0\n"
@@ -117,7 +116,7 @@ func TestRequestPreflightDNS(t *testing.T) {
 // Firecracker cannot give, and ask for no relay to say so.
 func TestSizeRefusedBeforeTheRelay(t *testing.T) {
 	supportedHost(t)
-	haveAssets(t)
+	haveGuestFiles(t)
 	useHostMemory(t, 2048)
 	useRelay(t, func(relaysource.Request) (*relaysource.Relay, error) {
 		t.Error("the relay was asked for")

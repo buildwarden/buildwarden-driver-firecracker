@@ -16,7 +16,8 @@ the order of the phases:
 
 - `cmd/warden-driver-firecracker`: the driver, a binary `warden` runs
   through the driver contract, built on the kit;
-- `internal/firecracker`: its code, with its tests;
+- `internal/firecracker`: its code, with its tests, and in `guestfiles` the
+  files it embeds for its build VMs;
 - `tools/firecracker-vm`: the scripts that build its guest kernel and its
   direct-boot initramfs;
 - `docs/`: the [driver's guide](docs/driver.md) and its
@@ -33,8 +34,7 @@ which the driver downloads ([The relay](docs/driver.md#the-relay)).
 On an x86_64 Linux host with KVM and Go:
 
 ```sh
-make build    # dist/: warden-driver-firecracker, warden, the guest binary
-make assets   # dist/: the build VM's kernel and direct-boot initramfs
+make build    # dist/: warden-driver-firecracker, one file with its guest files, and warden
 make test
 make lint
 make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"

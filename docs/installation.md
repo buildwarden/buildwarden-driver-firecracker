@@ -22,15 +22,15 @@ sudo install -m 0755 release-$v-x86_64/firecracker-$v-x86_64 /usr/local/bin/fire
 sudo apt install iproute2 nftables iptables qemu-utils genisoimage
 ```
 
-Building needs Go (the version `go.mod` names), and the boot assets need
-`curl`, `cpio`, `gzip`, `tar`, `xz`, `sha256sum`, `make`, `gcc`, `flex`,
-`bison`, `bc`, `libelf-dev` and `libssl-dev`.
+Building needs Go (the version `go.mod` names), `curl`, `cpio`, `gzip`, `tar`,
+`xz`, `sha256sum`, `make`, `gcc`, `flex`, `bison`, `bc`, `libelf-dev` and
+`libssl-dev`, and the first time the network: `make build` downloads the guest
+kernel's source and busybox once, and compiles the kernel, which takes minutes.
 
 ## First-time setup
 
 ```sh
-make build                                        # dist/: the driver, warden, the guest binary
-make assets                                       # dist/: the build VM's kernel and initramfs
+make build                                        # dist/: the driver, with its guest files, and warden
 sudo dist/warden setup --driver firecracker       # network slots (each boot)
 sudo dist/warden doctor --driver firecracker      # every part of the build link
 dist/warden doctor --driver firecracker
@@ -38,12 +38,12 @@ dist/warden driver list                           # firecracker: beside warden
 ```
 
 `dist/warden` finds `dist/warden-driver-firecracker` beside itself and runs
-it, and the driver finds its boot assets and guest binary beside itself.
-The relay is not built: the first build downloads the driver's relay release
+it. The relay is not built: the first build downloads the driver's relay release
 into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
 [The relay](driver.md#the-relay).
-To install the driver elsewhere, copy the whole of `dist/` together. Under `sudo`
-the same lookup holds, so `sudo dist/warden setup` runs the same driver.
+The driver is one file: to install it elsewhere, copy it beside
+another `warden` or into a directory on `PATH`. Under `sudo` the same lookup
+holds, so `sudo dist/warden setup` runs the same driver.
 
 The slots do not survive a reboot; the [driver's guide](driver.md#setup)
 shows a systemd unit that re-creates them at boot. Setup refuses, with the
@@ -75,7 +75,13 @@ setup after each restart.
 
 A build refuses a direct-boot launcher initramfs whose link-channel stamp is
 missing or stale, and `warden doctor --driver firecracker` reports it, naming
-the rebuild: `make assets` in this repository.
+the rebuild: `make build` in this repository.
+
+A driver from before it was one file read `firecracker-vmlinux`,
+`firecracker-build-initramfs.cpio.gz`, its `.link-channel` and
+`warden-io-linux-amd64` beside itself in `dist/`. Nothing reads them now, and
+they can be removed; `warden image verify` then names each of the kernel and
+initramfs it had recorded `missing` once.
 
 A driver from before it ran a relay release left
 `firecracker-relay-initramfs.cpio.gz` and `warden-relay-linux-amd64` in

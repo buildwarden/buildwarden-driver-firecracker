@@ -335,7 +335,8 @@ func TestCanonRule(t *testing.T) {
 	}
 }
 
-// doctorBuildLinkHost is a host doctor finds sound but for its boot assets.
+// doctorBuildLinkHost is a host doctor finds sound; a test build of the
+// driver has no guest files.
 func doctorBuildLinkHost() *fakeHost {
 	h := newFakeHost().withSoundSlots(2, 1000)
 	h.files["/dev/kvm"] = ""

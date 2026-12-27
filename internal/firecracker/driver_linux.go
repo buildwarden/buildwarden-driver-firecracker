@@ -191,7 +191,7 @@ type staged struct {
 }
 
 // stage readies the build VM's boot files and the environment record, so a
-// missing image or asset fails before a VM boots.
+// missing image or a stale launcher fails before a VM boots.
 func (d *Driver) stage(req *driver.BuildRequest, pre *preflighted,
 	workDir, buildID string) (*staged, error) {
 	d.status("preparing build environment...")
@@ -200,10 +200,10 @@ func (d *Driver) stage(req *driver.BuildRequest, pre *preflighted,
 		if err := checkDiskTools(realHost{}); err != nil {
 			return nil, err
 		}
-	} else if err := launcherStamp().Check(); err != nil {
+	} else if err := launcherStamp(pre.files).Check(); err != nil {
 		return nil, err
 	}
-	dlv, err := deliver(pre.assets, image, workDir, buildID, req.BuildScript,
+	dlv, err := deliver(pre.files, image, workDir, buildID, req.BuildScript,
 		req.Link())
 	if err != nil {
 		return nil, err

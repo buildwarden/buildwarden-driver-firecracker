@@ -130,7 +130,8 @@ func TestDriverOf(t *testing.T) {
 	}
 }
 
-// doctorHost is a host doctor finds ready but for its boot assets.
+// doctorHost is a host doctor finds ready; a test build of the driver has no
+// guest files.
 func doctorHost() *fakeHost {
 	h := newFakeHost().withSoundSlots(1, 1000)
 	h.files["/dev/kvm"] = ""
@@ -166,13 +167,13 @@ func TestDoctorCommand(t *testing.T) {
 			out.String(), wantBlocked, linked.String())
 	}
 	for _, want := range []string{"10.99.0.0/30", "(--build-link)",
-		"ok    /dev/kvm", "FAIL  boot assets", "(from [vm] dns): 10.20.0.53"} {
+		"ok    /dev/kvm", "FAIL  guest files", "(from [vm] dns): 10.20.0.53"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, out.String())
 		}
 	}
 	if !blocked {
-		t.Error("doctor with no boot assets is not blocked")
+		t.Error("doctor with no guest files is not blocked")
 	}
 	if _, err := doctorWith(doctorHost(), local, &drivercmd.DoctorRequest{
 		VM: &driver.StartVM{BuildLink: "nope"}}); drivercmd.ErrorObject(err).Code !=

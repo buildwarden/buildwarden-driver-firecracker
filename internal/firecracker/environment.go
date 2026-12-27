@@ -13,6 +13,8 @@ const (
 )
 
 // buildRecord is what the build VM boots from, for its environment record.
+// The kernel and the initramfs are this build's own copies of the driver's, so
+// they stay out of the layer cache.
 type buildRecord struct {
 	Kernel string
 	// Disk path: the cached raw image (the per-build copy is the writable
@@ -31,7 +33,7 @@ type buildRecord struct {
 // describeBuild is the build's vm-disk-chain/v1 record (Decision 14).
 func describeBuild(cache *driver.LayerCache, r buildRecord) (*relaycfg.Environment, error) {
 	b := driver.NewDiskChain(cache, "firecracker", "linux", "amd64", 0)
-	if err := b.AddLayer(ledger.LayerRoleKernel, r.Kernel, ""); err != nil {
+	if err := b.AddBootFile(ledger.LayerRoleKernel, r.Kernel); err != nil {
 		return nil, err
 	}
 	if r.Raw != "" {
@@ -42,7 +44,7 @@ func describeBuild(cache *driver.LayerCache, r buildRecord) (*relaycfg.Environme
 			return nil, err
 		}
 	} else {
-		if err := b.AddLayer(ledger.LayerRoleInitrd, r.Initrd, ""); err != nil {
+		if err := b.AddBootFile(ledger.LayerRoleInitrd, r.Initrd); err != nil {
 			return nil, err
 		}
 		if err := b.AddSeedFile(seedAgent, r.Agent); err != nil {

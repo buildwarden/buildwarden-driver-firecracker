@@ -4,11 +4,10 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/buildwarden/buildwarden-driver-firecracker/internal/firecracker/guestfiles"
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/buildlink"
 )
@@ -22,43 +21,23 @@ const firecrackerFix = "install Firecracker v1.17.0 or later from " +
 	"https://github.com/firecracker-microvm/firecracker/releases and put " +
 	"`firecracker` on PATH"
 
-const assetsFix = "build them in buildwarden-driver-firecracker with make assets, and " +
-	"put them beside warden-driver-firecracker"
-
 const setupFix = "sudo warden setup --driver firecracker (re-run it after a reboot)"
 
-// assets are the build VM's boot files. The relay's come with its release.
-type assets struct {
-	Kernel         string
-	BuildInitramfs string
-}
-
-// The assets, as make assets puts them beside the driver: the pinned guest
-// kernel, which every build boots, and the direct-boot initramfs (launcher
-// only).
-const (
-	buildKernel = "firecracker-vmlinux"
-	buildInitrd = "firecracker-build-initramfs.cpio.gz"
-)
-
-// assetsDir is the directory of the running driver, where its assets are;
-// tests replace it.
-var assetsDir = func() (string, error) {
-	exe, err := os.Executable()
-	return filepath.Dir(exe), err
-}
+// guestFiles are the files the driver embeds; tests replace it.
+var guestFiles = guestfiles.Get
 
 // rebuildLauncher is the one-time rebuild of the direct-boot launcher
 // initramfs.
-const rebuildLauncher = "make assets in buildwarden-driver-firecracker"
+const rebuildLauncher = "make build in buildwarden-driver-firecracker"
 
 // launcherStamp describes the direct-boot launcher initramfs's link-channel
-// stamp, with Path empty when the assets are not found.
-func launcherStamp() driver.LauncherStamp {
+// stamp, not found in a driver built without its guest files, whose files are
+// nil.
+func launcherStamp(files *guestfiles.Files) driver.LauncherStamp {
 	st := driver.LauncherStamp{What: "firecracker direct-boot launcher initramfs",
 		Rebuild: rebuildLauncher}
-	if a, err := findAssets(); err == nil {
-		st.Path = a.BuildInitramfs + ".link-channel"
+	if files != nil {
+		st.Embedded, st.Content = true, files.Stamp
 	}
 	return st
 }
@@ -66,27 +45,8 @@ func launcherStamp() driver.LauncherStamp {
 // LauncherStamps lists the firecracker launcher assets with a link-channel
 // stamp: the direct-boot launcher initramfs (disk-image builds do not use it).
 func LauncherStamps() []driver.LauncherStamp {
-	return []driver.LauncherStamp{launcherStamp()}
-}
-
-// findAssets finds the build VM's kernel and direct-boot initramfs beside the
-// driver, and in no other place: the kit's own lookup asks for the Go relay's
-// initramfs too.
-func findAssets() (assets, error) {
-	dir, err := assetsDir()
-	if err != nil {
-		return assets{}, fmt.Errorf("finding the driver's own directory: %w", err)
-	}
-	a := assets{Kernel: filepath.Join(dir, buildKernel),
-		BuildInitramfs: filepath.Join(dir, buildInitrd)}
-	for _, p := range []string{a.Kernel, a.BuildInitramfs} {
-		if _, err := os.Stat(p); err != nil {
-			return assets{}, driver.Fixable(assetsFix,
-				"firecracker boot assets (vmlinux and direct-boot initramfs) not "+
-					"found")
-		}
-	}
-	return a, nil
+	files, _ := guestFiles() // doctor's own line reports a driver without them
+	return []driver.LauncherStamp{launcherStamp(files)}
 }
 
 // parseVersion reads `firecracker --version` ("Firecracker v1.17.0").
@@ -218,28 +178,29 @@ func hostLocal(ip net.IP) bool {
 
 // preflighted is what a build learns from its preflight.
 type preflighted struct {
-	assets    assets
+	files     *guestfiles.Files
 	slots     []Slot
 	resolvers []netip.Addr
 }
 
 // preflight is the build's cheap up-front checks (UX-04), in the order a user
-// would fix them: the host, KVM, the VMM, the boot assets, a slot, an
-// off-host resolver (vmDNS, [vm] dns, when set). The disk path adds
-// checkDiskTools once the build's image is known.
+// would fix them: the host, the driver's own guest files, also for a build
+// that would use only some of them, KVM, the VMM, a slot, an off-host resolver
+// (vmDNS, [vm] dns, when set). The disk path adds checkDiskTools once the
+// build's image is known.
 func preflight(h host, local func(net.IP) bool, link buildlink.Link,
 	vmDNS []netip.Addr) (*preflighted, error) {
 	if err := hostCheck(); err != nil {
+		return nil, err
+	}
+	files, err := guestFiles()
+	if err != nil {
 		return nil, err
 	}
 	if err := checkKVM(h); err != nil {
 		return nil, err
 	}
 	if err := checkFirecracker(h); err != nil {
-		return nil, err
-	}
-	a, err := assetsCheck()
-	if err != nil {
 		return nil, err
 	}
 	slots, err := checkSlots(h)
@@ -250,7 +211,7 @@ func preflight(h host, local func(net.IP) bool, link buildlink.Link,
 	if err != nil {
 		return nil, err
 	}
-	return &preflighted{assets: a, slots: slots, resolvers: dns}, nil
+	return &preflighted{files: files, slots: slots, resolvers: dns}, nil
 }
 
 // requestPreflight is preflight for req's build link and [vm] dns (req.DNS),
@@ -274,10 +235,6 @@ func (d *Driver) requestPreflight(h host, local func(net.IP) bool,
 // hostCheck is hostSupported, replaced in tests so the host-independent
 // checks run on every platform.
 var hostCheck = hostSupported
-
-// assetsCheck is findAssets, replaced in tests so the checks after it run
-// without built boot assets.
-var assetsCheck = findAssets
 
 // unsupportedHost is the error a non-Linux or non-x86_64 host gets.
 func unsupportedHost(goos, goarch string) error {
