@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -75,5 +76,24 @@ func TestEvidenceDirRefuses(t *testing.T) {
 	}
 	if _, _, err := evidenceDir(filepath.Join(file, "run"), time.Now()); err == nil {
 		t.Fatal("evidenceDir made a directory under a file")
+	}
+}
+
+// TestDiskWayNamesThePreparedImage: each way runs its script, and the disk way
+// alone in the file image prepare printed, so that the two ways stay two.
+func TestDiskWayNamesThePreparedImage(t *testing.T) {
+	const file = "/home/b/.cache/warden/firecracker/images/ubuntu_24_04-0123456789ab.raw"
+	p := &prog{warden: "warden", disk: preparedFile("[warden] converting ubuntu_24_04.qcow2 " +
+		"to raw (once per image)...\nBase image ready: " + file + "\n")}
+	for way, want := range map[string]bool{wayDisk: true, wayDirect: false} {
+		args := strings.Join(p.buildArgs("/d", way, nil), " ")
+		if !strings.Contains(args, " --script /d/ctx/build.sh") ||
+			strings.Contains(args, " --image "+file+" ") != want ||
+			strings.Contains(args, "--image") != want {
+			t.Errorf("%s: %s", way, args)
+		}
+	}
+	if got := preparedFile("warden: no such image\n"); got != "" {
+		t.Errorf("a failed prepare names %q", got)
 	}
 }

@@ -117,6 +117,30 @@ func TestDirectBootFromTheDriver(t *testing.T) {
 	}
 }
 
+// A build that names no image boots directly. base_image, which held a
+// Containerfile's FROM, names none, whether a catalog image or a file.
+func TestNoImageIsDirectBoot(t *testing.T) {
+	isolateCache(t)
+	t.Setenv("PATH", t.TempDir()) // nothing to download or convert an image with
+	files := haveGuestFiles(t)
+	disk := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(disk, []byte("disk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{"ubuntu:24.04", disk} {
+		_, req, err := driverOf(&driver.Start{GuestOS: "linux", BaseImage: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := New().stage(req, &preflighted{files: files}, t.TempDir(), "b1")
+		if err != nil {
+			t.Errorf("base_image %s: %v", base, err)
+		} else if st.dlv.boot.Initrd == "" || st.dlv.boot.Rootfs != "" {
+			t.Errorf("base_image %s: boots %+v, want a direct boot", base, st.dlv.boot)
+		}
+	}
+}
+
 // A stale launcher refuses a direct-boot build with nothing written.
 func TestStaleLauncherWritesNothing(t *testing.T) {
 	isolateCache(t)

@@ -55,8 +55,9 @@ slot is in use by a build or by VMs a `--keep-vms` build left running. Run
 `sudo dist/warden doctor --driver firecracker` too: only root checks every
 part of the [build link](driver.md#the-build-link).
 
-Optionally cache the default disk image before the first build, so that
-build does not pay for the download and conversion:
+A build that runs in a disk image names its file with `--image`
+([Images](driver.md#images)). This downloads and converts Ubuntu 24.04 once, and
+prints the file to name:
 
 ```sh
 dist/warden image prepare --driver firecracker   # ubuntu:24.04

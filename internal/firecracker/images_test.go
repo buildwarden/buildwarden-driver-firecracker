@@ -86,3 +86,34 @@ func TestConverted(t *testing.T) {
 		t.Fatal("converted does not follow the recorded source hash")
 	}
 }
+
+// The file image prepare prints is the build's image as it is, with no second
+// conversion, until it changes: then it is a file like any other, which the
+// conversion judges. With no qemu-img on PATH a conversion is an error.
+func TestEnsureRawOfAPreparedImage(t *testing.T) {
+	isolateCache(t)
+	t.Setenv("PATH", t.TempDir())
+	if err := os.MkdirAll(ImageDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := filepath.Join(ImageDir(), "x-0123456789ab.raw")
+	if err := os.WriteFile(raw, []byte("disk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := driver.HashFileSHA256(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := LayerCache().Record(raw, sum, "", rawSource("aa")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := EnsureRaw(raw); err != nil || got != raw {
+		t.Errorf("EnsureRaw of a prepared image = %q, %v; want it as it is", got, err)
+	}
+	if err := os.WriteFile(raw, []byte("another disk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := EnsureRaw(raw); fixOrNone(err) != qemuImgFix {
+		t.Errorf("EnsureRaw of a changed one = %q, %v; want a conversion", got, err)
+	}
+}
