@@ -122,7 +122,7 @@ func (v *vmm) detach() {
 }
 
 // processRecord is a started VMM's pid-file entry, read from /proc. It fails
-// rather than record an entry liveVMMs could never match.
+// rather than record an entry present could never match.
 func processRecord(pid int, keep bool) (vmmRecord, error) {
 	r := vmmRecord{pid: pid, keep: keep}
 	proc := "/proc/" + strconv.Itoa(pid)

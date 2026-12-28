@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
@@ -62,8 +63,9 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 // processes is the host's process table as reap reads it.
 type processes struct {
 	// matches reports whether a live process has p's ID, start time and
-	// executable; an error is a process it could not look at.
-	matches func(p process) (bool, error)
+	// executable, and when none has, what was found instead; an error is a
+	// process it could not look at.
+	matches func(p process) (ok bool, found string, err error)
 	// kill sends SIGKILL to pid; a process already gone is no error.
 	kill func(pid int) error
 }
@@ -88,7 +90,7 @@ func reapBuild(ps processes, w io.Writer, id, stateFile string) (int, error) {
 	}
 	removed := 0
 	if st.Run.PID > 0 {
-		alive, err := ps.matches(st.Run)
+		alive, _, err := ps.matches(st.Run)
 		if err != nil {
 			return removed, cannotLook("process %d: %v", st.Run.PID, err)
 		}
@@ -124,24 +126,11 @@ func reapSlot(ps processes, w io.Writer, s Slot) (int, error) {
 		return 0, nil
 	}
 	defer unlock()
-	b, err := os.ReadFile(pidFilePath(s))
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, cannotLook("slot %d's pid file: %v", s, err)
-	}
+	path := pidFilePath(s)
+	look := lookAtSlot(os.ReadFile, ps.matches, path)
 	killed := 0
-	for _, r := range parsePidFile(string(b)) {
-		p := process{PID: r.pid, Started: r.start, Executable: r.exe}
-		alive, err := ps.matches(p)
-		if err != nil {
-			return killed, cannotLook("process %d: %v", p.PID, err)
-		}
-		if !alive {
-			continue
-		}
-		if err := killAndWait(ps, p); err != nil {
+	for _, r := range look.live {
+		if err := killAndWait(ps, r.process()); err != nil {
 			return killed, err
 		}
 		killed++
@@ -149,7 +138,14 @@ func reapSlot(ps processes, w io.Writer, s Slot) (int, error) {
 	if killed > 0 {
 		fmt.Fprintf(w, "Killed %d VMM(s) on firecracker slot %d\n", killed, s)
 	}
-	if err := os.Remove(pidFilePath(s)); err != nil && !os.IsNotExist(err) {
+	if len(look.unseen) > 0 {
+		return killed, driver.Fixable(unseenFix(path)+", then run warden clean again",
+			"slot %d's record is kept: %s", s, strings.Join(look.unseen, "; "))
+	}
+	for _, d := range look.dropped {
+		fmt.Fprintf(w, "Slot %d: %s\n", s, d)
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return killed, driver.Fixable("remove it, then run warden clean again",
 			"removing slot %d's pid file: %v", s, err)
 	}
@@ -205,7 +201,7 @@ func killAndWait(ps processes, p process) error {
 	}
 	deadline := time.Now().Add(reapWait)
 	for {
-		alive, err := ps.matches(p)
+		alive, _, err := ps.matches(p)
 		if err != nil {
 			return cannotLook("process %d: %v", p.PID, err)
 		}

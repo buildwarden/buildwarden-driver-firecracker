@@ -1,6 +1,7 @@
 package firecracker
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -27,9 +28,16 @@ func TestPidFileRoundTrip(t *testing.T) {
 		{pid: 4242, start: 987654, exe: "/usr/local/bin/firecracker"},
 		{pid: 4243, start: 987700, exe: "/usr/local/bin/firecracker", keep: true},
 	}
-	got := parsePidFile(formatPidFile(recs) + "garbage\n1 2\n")
+	got, bad := parsePidFile(formatPidFile(recs) + "garbage\n1 2\n")
 	if len(got) != 2 || got[0] != recs[0] || got[1] != recs[1] {
 		t.Fatalf("round trip = %+v", got)
+	}
+	if !slices.Equal(bad, []string{"garbage", "1 2"}) {
+		t.Fatalf("bad lines = %q", bad)
+	}
+	// A write cut off before its first byte is told too, not taken as no VMMs.
+	if got, bad := parsePidFile(""); len(got) != 0 || !slices.Equal(bad, []string{""}) {
+		t.Fatalf("an empty file = %+v, bad %q", got, bad)
 	}
 }
 
@@ -42,21 +50,22 @@ func TestPidFileSpacedPath(t *testing.T) {
 		{pid: 4244, start: 987800, exe: "/opt/odd/fc keep"},
 	}
 	text := formatPidFile(recs)
-	got := parsePidFile(text)
-	if len(got) != 3 || got[0] != recs[0] || got[1] != recs[1] || got[2] != recs[2] {
+	got, bad := parsePidFile(text)
+	if len(bad) != 0 || len(got) != 3 || got[0] != recs[0] || got[1] != recs[1] || got[2] != recs[2] {
 		t.Fatalf("round trip of %q = %+v", text, got)
 	}
-	// A line in another layout is skipped, not misread.
-	if got := parsePidFile("4242 987654 /usr/local/bin/firecracker keep\n"); len(got) != 0 {
+	// A line in another layout is told as bad, not misread.
+	if got, bad := parsePidFile("4242 987654 /usr/local/bin/firecracker keep\n"); len(got) != 0 ||
+		len(bad) != 1 {
 		t.Fatalf("misread an old-layout line as %+v", got)
 	}
 }
 
-// TestLiveVMMs is stale-VMM detection: only a pid that still runs the
+// TestLookAtSlot is stale-VMM detection: only a pid that still runs the
 // recorded executable from the recorded start time counts, or one that has
 // lost its executable while exiting and still has a thread, which may hold
-// the slot's TAPs.
-func TestLiveVMMs(t *testing.T) {
+// the slot's TAPs. Each other entry is told with what was recorded and found.
+func TestLookAtSlot(t *testing.T) {
 	zombie := strings.Replace(statLine, ") S ", ") Z ", 1)
 	h := newFakeHost()
 	h.files = map[string]string{
@@ -86,21 +95,44 @@ func TestLiveVMMs(t *testing.T) {
 		}
 		recs = append(recs, vmmRecord{pid: pid, start: start, exe: fc})
 	}
+	h.files["/slot.pids"] = formatPidFile(recs) + "torn\n"
+	look := lookAtSlot(h.readFile, matchesOver(h), "/slot.pids")
 	var got []int
-	for _, r := range liveVMMs(recs, h) {
+	for _, r := range look.live {
 		got = append(got, r.pid)
 	}
 	if want := []int{4242, 7100, 7200}; !slices.Equal(got, want) {
 		t.Fatalf("live = %v, want %v", got, want)
 	}
+	entry := "dropping the record of pid %d (recorded: started at tick %d, runs " + fc +
+		"; found: %s)"
+	if want := []string{
+		`dropping a line of its pid file that records no VMM: "torn"`,
+		fmt.Sprintf(entry, 5000, 987654, "a process started then that runs /usr/bin/bash"),
+		fmt.Sprintf(entry, 6000, 1, "another process, started at tick 987654"),
+		fmt.Sprintf(entry, 7000, 987654, "no process with that pid"),
+		fmt.Sprintf(entry, 7300, 987654, "it has exited"),
+	}; !slices.Equal(look.dropped, want) || len(look.unseen) != 0 {
+		t.Fatalf("dropped %q, unseen %q; want dropped %q", look.dropped, look.unseen, want)
+	}
 
 	// What present cannot look at is an error, never a process gone.
 	h.files["/proc/8000/stat"] = statLine
 	denied := &deniedExe{fakeHost: h}
-	if ok, err := present(denied, process{PID: 8000, Started: 987654,
+	if ok, _, err := present(denied, process{PID: 8000, Started: 987654,
 		Executable: fc}); ok || err == nil {
 		t.Fatalf("present over an unreadable exe = %v, %v; want an error", ok, err)
 	}
+	h.files["/slot.pids"] = formatPidFile([]vmmRecord{{pid: 8000, start: 987654, exe: fc}})
+	look = lookAtSlot(h.readFile, matchesOver(denied), "/slot.pids")
+	if len(look.live) != 0 || len(look.dropped) != 0 || len(look.unseen) != 1 ||
+		!strings.Contains(look.unseen[0], "pid 8000") {
+		t.Fatalf("look at an unreadable process = %+v; want it unseen", look)
+	}
+}
+
+func matchesOver(h procFS) func(process) (bool, string, error) {
+	return func(p process) (bool, string, error) { return present(h, p) }
 }
 
 // deniedExe is a fake host whose exe links cannot be read for permission.

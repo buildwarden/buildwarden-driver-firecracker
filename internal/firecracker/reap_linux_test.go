@@ -210,12 +210,8 @@ func TestReapWaitsForExitingVMM(t *testing.T) {
 	if _, err := os.Readlink("/proc/" + strconv.Itoa(vmm.PID) + "/exe"); err == nil {
 		t.Fatal("the exiting child's executable can still be read")
 	}
-	if ok, err := processMatches(vmm); !ok || err != nil {
+	if ok, _, err := processMatches(vmm); !ok || err != nil {
 		t.Fatalf("processMatches(exiting child) = %v, %v; want present", ok, err)
-	}
-	if live := liveVMMs([]vmmRecord{{pid: vmm.PID, start: vmm.Started,
-		exe: vmm.Executable}}, realHost{}); len(live) != 1 {
-		t.Fatalf("liveVMMs = %+v; want the exiting child", live)
 	}
 	if err := os.MkdirAll(driver.LockDir(), 0o700); err != nil {
 		t.Fatal(err)
@@ -224,6 +220,9 @@ func TestReapWaitsForExitingVMM(t *testing.T) {
 		exe: vmm.Executable}})
 	if err := os.WriteFile(pidFilePath(slot), []byte(pids), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if look := lookAtSlot(os.ReadFile, processMatches, pidFilePath(slot)); len(look.live) != 1 {
+		t.Fatalf("lookAtSlot = %+v; want the exiting child live", look)
 	}
 	stateFile, dirs := deadBuild(t, process{}, &slot)
 	var w bytes.Buffer

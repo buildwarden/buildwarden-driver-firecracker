@@ -29,15 +29,14 @@ func TestVMMCommand(t *testing.T) {
 }
 
 // TestProcessRecord checks that a running process's record matches it in
-// liveVMMs, and that a pid /proc cannot describe fails instead of writing an
+// present, and that a pid /proc cannot describe fails instead of writing an
 // entry nothing would ever match.
 func TestProcessRecord(t *testing.T) {
 	rec, err := processRecord(os.Getpid(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if live := liveVMMs([]vmmRecord{rec}, realHost{}); len(live) != 1 ||
-		!live[0].keep {
+	if ok, _, err := processMatches(rec.process()); !ok || err != nil || !rec.keep {
 		t.Fatalf("this process's record %+v is not live", rec)
 	}
 	if _, err := processRecord(1<<30, false); err == nil {

@@ -12,7 +12,7 @@ var hostProcesses = processes{matches: processMatches, kill: killPID}
 
 // processMatches reports whether the process p records is still there
 // (present): running its executable, or killed and not done exiting.
-func processMatches(p process) (bool, error) {
+func processMatches(p process) (bool, string, error) {
 	return present(realHost{}, p)
 }
 

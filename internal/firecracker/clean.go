@@ -19,7 +19,8 @@ import (
 // tempDir is where work dirs are made (empty: the OS temp dir). It needs no
 // container runtime and returns how many resources it removed.
 func Clean(out io.Writer, tempDir string, keep []string) int {
-	return reapVMMs(out) + reapWorkDirs(out, tempDir, keep) + reapConversions(out)
+	return reapVMMs(hostProcesses, out) + reapWorkDirs(out, tempDir, keep) +
+		reapConversions(out)
 }
 
 // reapConversions removes the *.raw.tmp a killed conversion left in ImageDir,
@@ -62,8 +63,9 @@ func convertLockOf(name string) (string, bool) {
 	return convertLockName(prefix), true
 }
 
-// reapVMMs kills the VMMs recorded on slots no build holds.
-func reapVMMs(out io.Writer) int {
+// reapVMMs kills the VMMs recorded on slots no build holds. The record of one
+// it cannot look at is kept, and it says so.
+func reapVMMs(ps processes, out io.Writer) int {
 	removed := 0
 	pidFiles, _ := filepath.Glob(filepath.Join(driver.LockDir(), "firecracker-slot-*.pids"))
 	for _, p := range pidFiles {
@@ -77,10 +79,9 @@ func reapVMMs(out io.Writer) int {
 		if err != nil || !ok {
 			continue
 		}
-		b, _ := os.ReadFile(p)
-		live := liveVMMs(parsePidFile(string(b)), realHost{})
-		if len(live) > 0 {
-			if err := killVMMs(live); err != nil {
+		look := lookAtSlot(os.ReadFile, ps.matches, p)
+		if live := look.live; len(live) > 0 {
+			if err := killVMMs(ps, live); err != nil {
 				fmt.Fprintf(out, "Killing VMMs on slot %d: %v\n", s, err)
 				unlock()
 				continue
@@ -88,7 +89,15 @@ func reapVMMs(out io.Writer) int {
 			fmt.Fprintf(out, "Killed %d VMM(s) on firecracker slot %d\n", len(live), s)
 			removed += len(live)
 		}
-		_ = os.Remove(p)
+		for _, u := range look.unseen {
+			fmt.Fprintf(out, "Slot %d's record is kept: %s; %s\n", s, u, unseenFix(p))
+		}
+		if len(look.unseen) == 0 {
+			for _, d := range look.dropped {
+				fmt.Fprintf(out, "Slot %d: %s\n", s, d)
+			}
+			_ = os.Remove(p)
+		}
 		unlock()
 	}
 	return removed

@@ -133,7 +133,7 @@ func begin(req *driver.BuildRequest, buildID string, slots []Slot,
 	}
 	// The slot comes first so a busy host fails before the image conversion
 	// and rootfs copy, which can take minutes (UX-04).
-	slot, release, err := acquireSlot(slots)
+	slot, release, err := acquireSlot(hostProcesses, slots)
 	if err != nil {
 		unlockBuild()
 		return 0, "", nil, err

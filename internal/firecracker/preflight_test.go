@@ -254,4 +254,14 @@ func TestDoctorUnderSudo(t *testing.T) {
 		t.Errorf("sudo doctor locked %v, released %v; want slot 0's existing lock",
 			h.locked, h.unlocked)
 	}
+	// An orphan doctor cannot look at is told, with the way to free its slot.
+	out.Reset()
+	h.files["/proc/4242/stat"] = "unreadable"
+	doctor(h, &out, func(net.IP) bool { return false }, buildlink.Default(), nil)
+	for _, want := range []string{"warn  orphaned VMMs", "slot 0: the VMM recorded as pid 4242",
+		"then remove " + filepath.Join(filepath.FromSlash(jeffLocks), Slot(0).LockName()+".pids")} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sudo doctor output lacks %q:\n%s", want, out.String())
+		}
+	}
 }

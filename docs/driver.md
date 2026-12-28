@@ -486,3 +486,16 @@ holds its slot's TAPs, so clean, and the next build on the slot, kill it
 and wait for it, 10 s at most. It prints a line for each and counts them in
 its total. Something it cannot look at, kill or
 remove fails the clean with the fix, and that build's files are kept.
+
+Each slot has a file that records the VMMs a build started on it,
+`~/.cache/buildwarden/locks/firecracker-slot-<n>.pids`. When the next build on
+the slot or a clean removes an entry whose VMM it finds gone, it prints a line
+with the pid, what was recorded and what it found: `dropping the record of pid
+4242 (recorded: ...; found: ...)`. After `--keep-vms` that is usual for the
+build VM, which ends by itself. For a VM that still runs it is a fault to
+report, with that line, and you stop the VM yourself with `kill`.
+
+A VMM, or a file, that the driver cannot look at is not taken as gone: the
+file is kept, builds use the other slots, and the build, `warden clean` and
+`doctor` say so. To free the slot, stop the firecracker it left, if one runs
+(`pgrep -a firecracker` lists them), then remove the file.
