@@ -13,7 +13,6 @@ import (
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
-	"github.com/buildwarden/buildwarden/driver/linuxguest"
 	"github.com/buildwarden/buildwarden/driver/relaysource"
 	"github.com/buildwarden/buildwarden/relaycfg"
 )
@@ -195,15 +194,14 @@ type staged struct {
 func (d *Driver) stage(req *driver.BuildRequest, pre *preflighted,
 	workDir, buildID string) (*staged, error) {
 	d.status("preparing build environment...")
-	image := linuxguest.RequestImage(req)
-	if image != "" {
+	if req.Image != "" {
 		if err := checkDiskTools(realHost{}); err != nil {
 			return nil, err
 		}
 	} else if err := launcherStamp(pre.files).Check(); err != nil {
 		return nil, err
 	}
-	dlv, err := deliver(pre.files, image, workDir, buildID, req.BuildScript,
+	dlv, err := deliver(pre.files, req.Image, workDir, buildID, req.BuildScript,
 		req.Link())
 	if err != nil {
 		return nil, err

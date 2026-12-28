@@ -126,7 +126,7 @@ jobs:
             cat << END
           The firecracker driver for \`warden\`, built from $SHA, for Linux on x86-64 with KVM. \`$FILE\` is the driver itself, with everything it puts into a build's VM inside. The driver contract's static checks passed on this file before it was published.
 
-          It needs Firecracker v1.17.0 or later, and \`warden\` v0.7.0-dev.9 or later. To install it:
+          It needs Firecracker v1.17.0 or later, and \`warden\` later than v0.7.0-dev.9. To install it:
 
           \`\`\`sh
           curl -fLO $REPO/releases/download/v$VERSION/$FILE

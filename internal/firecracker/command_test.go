@@ -52,7 +52,7 @@ func TestDescribe(t *testing.T) {
 	}
 	c := d.Capabilities
 	if c.Shell || c.Keep != "running" || !c.Exited ||
-		c.Containerfile != "translate" ||
+		c.Containerfile != "" ||
 		!slices.Equal(c.ImageOS, []string{"linux"}) || c.DefaultImageOS != "linux" ||
 		!slices.Equal(c.RelayShapes, []string{"linux-vm/v1"}) {
 		t.Errorf("capabilities = %+v", c)
@@ -87,7 +87,8 @@ func TestDriverOf(t *testing.T) {
 	if !d.Verbose {
 		t.Error("start.verbose did not reach the driver")
 	}
-	if req.Image != "/i/disk.img" || req.BaseImage != "ubuntu:24.04" ||
+	// base_image is a container guest's: the driver takes no image from it.
+	if req.Image != "/i/disk.img" || req.BaseImage != "" ||
 		req.GuestOS != "linux" || req.BuildScript != "/s/build.sh" ||
 		req.ContextDir != "/c" || req.TempDir != "/t" || !req.KeepVMs ||
 		req.CPUs != 8 || req.MemoryMB != 4096 || req.BuildLink != link ||

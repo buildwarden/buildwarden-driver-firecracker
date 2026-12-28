@@ -75,7 +75,7 @@ lint:
 # driver binary DRIVER. The lifecycle tier runs real builds, so it needs a
 # host the driver runs on (linux-kvm, after make build);
 # DRIVER_CONFORMANCE_FLAGS are driver-conformance's flags for that host
-# (--tier, --base-image, --skip, --case-deadline, ...). --tier static runs
+# (--tier, --image, --skip, --case-deadline, ...). --tier static runs
 # the static tier alone, which needs no such host.
 DRIVER ?= dist/warden-driver-firecracker$(EXE)
 driver-conformance:

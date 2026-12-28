@@ -65,10 +65,15 @@ set takes them from a file, `--config $S/<case>.toml`.
    which leaves exactly two slots (it removes any others and says how many),
    then `dist/warden doctor --driver firecracker` as root and as the user;
    `dist/warden driver list` shows the driver beside warden.
-2. Builds: a direct-boot build and `warden inspect`; an Ubuntu 24.04 build
-   with a `COPY` and an HTTPS fetch and `warden inspect --verify-disks`;
-   `warden image prepare --driver firecracker`, then `image list` and
-   `image verify`.
+2. Builds, each naming its script with `--script`: a direct-boot build and
+   `warden inspect`; `warden image prepare --driver firecracker`, which prints
+   the file of the Ubuntu 24.04 image, then a build with `--image` on that file,
+   whose script fetches a file of the context (`warden-io fetch`) and an HTTPS
+   page, and `warden inspect --verify-disks`; the build converts nothing, so
+   `image list` names the same files before and after it; `image verify`.
+   `--dockerfile` is refused, and so is a build that names nothing in a
+   directory that holds a `Dockerfile` and a `build.sh`; neither starts a
+   Firecracker.
 3. Ends: a build ended by `SIGINT` (exit 130), by `SIGTERM` (exit 1) and by
    its VMMs killed (exit 1); `kill -9` of `warden` mid-build, after which the
    driver tears down by itself; `kill -9` of the driver alone, after which
@@ -86,7 +91,7 @@ set takes them from a file, `--config $S/<case>.toml`.
    it; the relay VM, which nothing in it ends, shows both. After each, `pgrep
    -x firecracker` finds nothing of the build and the work root is empty.
 4. The suite: `make driver-conformance` with both tiers, the flags used
-   recorded: `DRIVER_CONFORMANCE_FLAGS="--base-image ubuntu:24.04
+   recorded: `DRIVER_CONFORMANCE_FLAGS="--image <the file case 2 prepared>
    --exit-script $S/exit.sh"`, `exit.sh` being `reboot -f`.
 5. Comparison: setup, doctor, image list, image verify and a direct-boot
    build's output, against a `warden` at the same pin with no driver binary
@@ -113,8 +118,8 @@ set takes them from a file, `--config $S/<case>.toml`.
 6. The build link (DRV-83 cases 1 to 4): `make build-link`, then `sudo
    dist/build-link`, on at least two slots with none in use and firewalld
    installed on the host (it need not run) for its firewalld case. Each case
-   runs a disk-image (`FROM ubuntu:24.04`) and a direct-boot build. In case 2
-   a private LAN address and `169.254.169.254` through the relay are its
+   runs a disk-image build (`ubuntu:24.04`, which it prepares) and a direct-boot
+   one. In case 2 a private LAN address and `169.254.169.254` through the relay are its
    `502`, recorded; the line `2 upstream-allow` is a direct-boot build with
    `[vm] upstream_allow` listing the metadata address, which the relay then
    carries, and each private address of the host, which stay `502`. Its
@@ -160,8 +165,8 @@ set takes them from a file, `--config $S/<case>.toml`.
     - After `make build` alone, copy the driver into an empty directory and
       `warden` into another, neither with a source tree above it. With the
       driver's directory first on `PATH`, and no `go` there: `doctor` ends with
-      `ok`; a direct-boot build and an Ubuntu 24.04 build pass, with `warden
-      inspect`. Each `driver.json` names that copy, and its directory still
+      `ok`; a direct-boot build and one in case 2's Ubuntu 24.04 image pass,
+      with `warden inspect`. Each `driver.json` names that copy, and its directory still
       holds one file. The kernel's digest in both records, the initrd's in the
       direct-boot one and `warden-io`'s in both seeds are those of `vmlinux`,
       `initramfs.cpio.gz` and `warden-io` in `internal/firecracker/guestfiles/`.
@@ -188,9 +193,11 @@ set takes them from a file, `--config $S/<case>.toml`.
       file passes `make driver-conformance DRIVER=<it>
       DRIVER_CONFORMANCE_FLAGS="--tier static"`.
     - With that directory first on `PATH`, `warden` in another and no `go`
-      there: `doctor` ends with `ok`, and a direct-boot build and an Ubuntu
-      24.04 build pass, with `warden inspect`. Their kernel is the one GitHub's
-      Linux compiled, not this host's.
+      there: `doctor` ends with `ok`, and two builds pass, each naming its script
+      with `--script`, with `warden inspect`: a direct-boot one, and one in
+      Ubuntu 24.04 with `--image` on the file that `warden image prepare --driver
+      firecracker` prints. Their kernel is the one GitHub's Linux compiled, not
+      this host's.
 
 At the end the host's own slots are put back as they were found (its
 `warden-firecracker.service`, or `setup` with their number), and `sudo

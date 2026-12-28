@@ -56,8 +56,8 @@ func Command() *drivercmd.Driver {
 			External: &drivercmd.External{Executables: []string{"firecracker"},
 				Instructions: instructions(Version)},
 			Capabilities: drivercmd.Capabilities{Keep: "running", Exited: true,
-				Containerfile: "translate", ImageOS: []string{imageOS},
-				DefaultImageOS: imageOS, RelayShapes: []string{relayEntry}},
+				ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
+				RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: preflightCommand,
 		Run:       runCommand,
@@ -105,14 +105,14 @@ func driverOf(start *driver.Start) (*Driver, *driver.BuildRequest, error) {
 	return d, req, nil
 }
 
-// requestOf is what the driver's code reads of a start message: the image
-// and the Containerfile's base image, the guest, the staged script, where
-// work directories are made, whether to keep, and the shared VM settings of
-// start.vm, which are warden's.
+// requestOf is what the driver's code reads of a start message: the image,
+// the guest, the staged script, where work directories are made, whether to
+// keep, and the shared VM settings of start.vm, which are warden's.
+// start.base_image is a container guest's, which this driver has none of.
 func requestOf(start *driver.Start) (*driver.BuildRequest, error) {
-	req := &driver.BuildRequest{Image: start.Image, BaseImage: start.BaseImage,
-		GuestOS: start.GuestOS, BuildScript: start.BuildScript,
-		ContextDir: start.ContextDir, TempDir: start.TempDir, KeepVMs: start.Keep}
+	req := &driver.BuildRequest{Image: start.Image, GuestOS: start.GuestOS,
+		BuildScript: start.BuildScript, ContextDir: start.ContextDir,
+		TempDir: start.TempDir, KeepVMs: start.Keep}
 	vm, err := vmSettings(start.VM)
 	if err != nil {
 		return nil, err

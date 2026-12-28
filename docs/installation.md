@@ -24,7 +24,7 @@ sudo apt install iproute2 nftables iptables qemu-utils genisoimage
 
 ## From a release
 
-It needs `warden` v0.7.0-dev.9 or later, and no Go. Take the driver from the
+It needs `warden` later than v0.7.0-dev.9, and no Go. Take the driver from the
 [releases](https://github.com/buildwarden/buildwarden-driver-firecracker/releases),
 and its registry entry, which has its digest:
 
@@ -96,8 +96,9 @@ slot is in use by a build or by VMs a `--keep-vms` build left running. Run
 `doctor` with `sudo` too, as above: only root checks every part of the
 [build link](driver.md#the-build-link).
 
-Optionally cache the default disk image before the first build, so that
-build does not pay for the download and conversion:
+A build that runs in a disk image names its file with `--image`
+([Images](driver.md#images)). This downloads and converts Ubuntu 24.04 once, and
+prints the file to name:
 
 ```sh
 warden image prepare --driver firecracker   # ubuntu:24.04

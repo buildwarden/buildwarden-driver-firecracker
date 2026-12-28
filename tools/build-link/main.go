@@ -57,6 +57,7 @@ func main() {
 // prog is one run: its paths, the build user and what it found.
 type prog struct {
 	out, warden, probe string
+	disk               string // the prepared image the disk builds name
 	user, home         string
 	uid, gid, slots    int
 	groups             []uint32 // the user's groups, kvm among them
@@ -154,6 +155,10 @@ func (p *prog) run() {
 	if code, _ := p.setup("setup"); code != 0 {
 		p.result("0", "setup before the cases", false, "warden setup failed: see "+
 			"its evidence")
+		return
+	}
+	if err := p.prepareDisk(); err != nil {
+		p.result("0", "the disk image before the cases", false, err.Error())
 		return
 	}
 	for _, way := range []string{wayDisk, wayDirect} {

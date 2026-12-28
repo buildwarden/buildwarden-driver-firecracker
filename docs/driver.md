@@ -13,9 +13,10 @@ warden setup` and reused, so every build checks its slot before its VMs boot,
 and `sudo warden doctor` checks every part ([The build link](#the-build-link)).
 
 The driver is the program `warden-driver-firecracker`, which `warden` runs
-through the driver contract. `warden` finds it on `PATH`, else beside
-itself, and then runs it in place of the old copy compiled into `warden`, which
-is frozen; `warden driver list` shows which runs
+through the driver contract. `warden` finds it on `PATH`, else in the folder
+where `warden driver install` puts drivers, else beside itself, and then runs it
+in place of the old copy compiled into `warden`, which is frozen; `warden driver
+list` shows which runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
 [Installation](installation.md) takes it from a release, or builds it with
 `warden` beside it. It is one file: what it puts into a build VM is embedded in
@@ -30,10 +31,9 @@ by itself.
 - For disk-image builds: `qemu-img` (`qemu-utils`) and `genisoimage` or
   `mkisofs`
 - An upstream DNS server that is not on the host itself (see below)
-- `warden` later than 0.7.0-dev.8: that one and any older one refuse the
-  driver, whose `describe` states its host, its guest and the program
-  `firecracker` in fields they do not know. `make build` builds one at the kit
-  pin
+- `warden` later than 0.7.0-dev.9: that one and any older one refuse the
+  driver, whose `describe` leaves out a capability they require. `make build`
+  builds one at the kit pin
 - Memory for both VMs of each build that runs at once: by default 4096 MiB
   for the build VM and 512 MiB for [the relay's](#the-relay), which was 256
   before the driver ran a relay release. With 16 slots busy the relays alone
@@ -412,32 +412,56 @@ Windows host's DNS servers in `/etc/resolv.conf`.
 
 ## Images
 
-A build boots one of two ways:
+A build runs a script, and boots one of two ways:
 
-- **Disk image.** With a `FROM` the qemu catalog resolves (`ubuntu:24.04`,
-  `debian:bookworm`, `alpine:3.21`) or `--image <path>` (qcow2 or raw), the
+- **Disk image.** With `--image <file>` (qcow2 or raw), or `WARDEN_IMAGE` or
+  `image` in `warden.toml` where the script is named the same way, the
   image is converted to raw once into `~/.cache/warden/firecracker/images`
   and copied per build into `~/.cache/warden/firecracker/work/<id>` with
   `cp --reflink=auto` (instant on btrfs or XFS, a full copy elsewhere).
   warden delivers `warden-io` on a cloud-init `CIDATA` seed on a read-only
   drive; the image's own kernel is not used. An image with a backing file or
   an external data file is refused.
-- **Direct boot.** With no resolvable image, the build VM boots a small
+- **Direct boot.** With no image named, the build VM boots a small
   initramfs that holds only a launcher, with `warden-io` appended per build.
 
-Prepare an image ahead of the first build:
+A build never names an image by a catalog name. `warden image prepare` takes one
+(`ubuntu:24.04`, `debian:bookworm`, `alpine:3.21`), or a file, downloads and
+converts it, and prints the file to give as `--image`, which a build then copies
+with no further conversion:
 
 ```sh
 warden image prepare --driver firecracker              # ubuntu:24.04
 warden image prepare --driver firecracker ./custom.qcow2
+warden image list --driver firecracker                 # the files prepared
 ```
+
+A Dockerfile builds only in a container (`--guest container:linux`), so its
+`FROM` names no image here. A project that built one in this driver prepares the
+image and puts its steps in a script.
 
 ## Examples
 
+Run a script with no image, as a direct boot, its context `./src`:
+
 ```sh
-warden build --driver firecracker .                        # Dockerfile FROM ubuntu:24.04
-warden build --driver firecracker --script build.sh ./src  # direct boot
-warden build --driver firecracker --cpus 8 --memory 8192 .
+warden build --driver firecracker --script build.sh ./src
+warden build --driver firecracker --script build.sh --cpus 8 --memory 8192 ./src
+```
+
+Run it in Ubuntu:
+
+```sh
+warden image prepare --driver firecracker ubuntu:24.04   # prints the file
+warden build --driver firecracker --script build.sh --image <that file> ./src
+```
+
+Name them once, in `warden.toml`, for `warden build --driver firecracker`:
+
+```toml
+[build.driver.firecracker]
+script = "build.sh"
+image = "/home/ana/.cache/warden/firecracker/images/ubuntu_24_04-1a2b3c4d5e6f.raw"
 ```
 
 `--keep-vms` stops neither VM and leaves the slot held. The relay VM goes on

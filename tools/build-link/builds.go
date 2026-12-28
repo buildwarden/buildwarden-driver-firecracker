@@ -23,16 +23,13 @@ const (
 	wayDirect = "direct"
 )
 
-// dockerfile is the disk-image build: Ubuntu 24.04 running the probe.
-const dockerfile = `FROM ubuntu:24.04
-COPY build-link-probe /usr/local/bin/build-link-probe
-COPY spec.json /spec.json
-RUN chmod 0755 /usr/local/bin/build-link-probe && /usr/local/bin/build-link-probe /spec.json
-`
+// diskImage is the image the disk-image builds run in, prepared before the
+// cases.
+const diskImage = "ubuntu:24.04"
 
-// directScript is the direct-boot build: the launcher's busybox fetches the
-// probe and its spec from the context and runs it.
-const directScript = `#!/bin/sh
+// probeScript is the build of either way: it fetches the probe and its spec
+// from the context and runs it.
+const probeScript = `#!/bin/sh
 set -e
 warden-io fetch build-link-probe -o /tmp/build-link-probe
 warden-io fetch spec.json -o /tmp/spec.json
@@ -52,9 +49,9 @@ type built struct {
 	ledgerOK bool
 }
 
-// buildCtx writes a build's context under dir: the probe, its spec, and the
-// Dockerfile or build.sh of way (script replaces build.sh's text).
-func (p *prog) buildCtx(dir, way, script string, spec report.Spec) error {
+// buildCtx writes a build's context under dir: the probe, its spec, and
+// script as build.sh.
+func (p *prog) buildCtx(dir, script string, spec report.Spec) error {
 	ctx := filepath.Join(dir, "ctx")
 	if err := os.MkdirAll(filepath.Join(dir, "tmp"), 0o755); err != nil {
 		return err
@@ -67,15 +64,8 @@ func (p *prog) buildCtx(dir, way, script string, spec report.Spec) error {
 		return err
 	}
 	spec2, _ := json.Marshal(spec)
-	files := map[string]string{"build-link-probe": string(b), "spec.json": string(spec2)}
-	switch {
-	case way == wayDisk:
-		files["Dockerfile"] = dockerfile
-	case script != "":
-		files["build.sh"] = script
-	default:
-		files["build.sh"] = directScript
-	}
+	files := map[string]string{"build-link-probe": string(b), "spec.json": string(spec2),
+		"build.sh": script}
 	for name, content := range files {
 		err := os.WriteFile(filepath.Join(ctx, name), []byte(content), 0o755)
 		if err != nil {
@@ -94,14 +84,37 @@ func chownTree(dir string, uid, gid int) error {
 	})
 }
 
+// prepareDisk prepares diskImage, as the build user, and keeps the file that
+// warden prints for a build to name.
+func (p *prog) prepareDisk() error {
+	code, out := p.cmd("image-prepare", true, p.warden, "image", "prepare", "--driver",
+		"firecracker", diskImage)
+	if p.disk = preparedFile(out); code != 0 || p.disk == "" {
+		return fmt.Errorf("warden image prepare %s exited %d and named the file %q: see "+
+			"its evidence", diskImage, code, p.disk)
+	}
+	return nil
+}
+
+// preparedFile is the file warden image prepare says it made, "" for none.
+func preparedFile(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if file, ok := strings.CutPrefix(line, "Base image ready: "); ok {
+			return strings.TrimSpace(file)
+		}
+	}
+	return ""
+}
+
 // buildArgs is the warden build command of a build under dir.
 func (p *prog) buildArgs(dir, way string, extra []string) []string {
 	ctx := filepath.Join(dir, "ctx")
 	args := []string{p.warden, "build", "--driver", "firecracker", "--no-compress",
-		"-o", filepath.Join(dir, "out"), "--tmpdir", filepath.Join(dir, "tmp")}
+		"-o", filepath.Join(dir, "out"), "--tmpdir", filepath.Join(dir, "tmp"),
+		"--script", filepath.Join(ctx, "build.sh")}
 	args = append(args, extra...)
-	if way == wayDirect {
-		args = append(args, "--script", filepath.Join(ctx, "build.sh"))
+	if way == wayDisk {
+		args = append(args, "--image", p.disk)
 	}
 	return append(args, ctx)
 }
@@ -111,7 +124,7 @@ func (p *prog) buildArgs(dir, way string, extra []string) []string {
 func (p *prog) build(name, way string, spec report.Spec, extra ...string) built {
 	dir := filepath.Join(p.out, fmt.Sprintf("%03d-%s", p.seq+1, name))
 	b := built{dir: filepath.Join(dir, "out"), tmp: filepath.Join(dir, "tmp"), code: -1}
-	if err := p.buildCtx(dir, way, "", spec); err != nil {
+	if err := p.buildCtx(dir, probeScript, spec); err != nil {
 		b.output = err.Error()
 		return b
 	}
@@ -155,7 +168,7 @@ const holderStop = 2 * time.Minute
 func (p *prog) startHolder(name string) (*holder, error) {
 	p.seq++
 	dir := filepath.Join(p.out, fmt.Sprintf("%03d-%s", p.seq, name))
-	if err := p.buildCtx(dir, wayDirect, "#!/bin/sh\nsleep 900\n",
+	if err := p.buildCtx(dir, "#!/bin/sh\nsleep 900\n",
 		report.Spec{Mode: report.ModeLook}); err != nil {
 		return nil, err
 	}
