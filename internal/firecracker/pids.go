@@ -93,6 +93,10 @@ type procFS interface {
 	readDir(path string) ([]string, error)
 }
 
+// deletedSuffix is what the kernel adds to /proc/<pid>/exe once the file is
+// deleted, as an upgrade of firecracker does while a VMM runs.
+const deletedSuffix = " (deleted)"
+
 // process is the process r records.
 func (r vmmRecord) process() process {
 	return process{PID: r.pid, Started: r.start, Executable: r.exe}
@@ -122,8 +126,9 @@ type slotLook struct {
 }
 
 // lookAtSlot looks at each VMM the pid file at path records. A build records
-// its VMMs, and everyone looks, with the slot's lock held, so none is seen
-// before it runs its executable.
+// its VMMs, and everyone looks, with the slot's lock held, and a VMM is
+// recorded only once it runs its own executable (startedRecord), so none is
+// seen before that.
 func lookAtSlot(readFile func(string) ([]byte, error),
 	matches func(process) (bool, string, error), path string) slotLook {
 	var l slotLook
@@ -196,7 +201,7 @@ func present(pfs procFS, p process) (ok bool, found string, err error) {
 	}
 	exe, err := pfs.readlink(proc + "/exe")
 	if err == nil {
-		if strings.TrimSuffix(exe, " (deleted)") != p.Executable {
+		if strings.TrimSuffix(exe, deletedSuffix) != p.Executable {
 			return false, "a process started then that runs " + exe, nil
 		}
 		return true, "", nil

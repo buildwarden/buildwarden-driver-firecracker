@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // vmm is one running firecracker process.
@@ -105,7 +106,7 @@ func startVMM(work string, spec vmSpec) (*vmm, error) {
 		spec.out.follow(console, v.unfollow)
 		close(v.followed)
 	}()
-	if v.rec, err = processRecord(c.Process.Pid, spec.keep); err != nil {
+	if v.rec, err = startedRecord(realHost{}, c.Process.Pid, spec.keep); err != nil {
 		// A VMM its pid file cannot name would never be found and reaped.
 		v.stop()
 		return nil, fmt.Errorf("starting the %s VM: recording its process: %w; %s", name,
@@ -121,21 +122,55 @@ func (v *vmm) detach() {
 	<-v.followed
 }
 
-// processRecord is a started VMM's pid-file entry, read from /proc. It fails
-// rather than record an entry present could never match.
-func processRecord(pid int, keep bool) (vmmRecord, error) {
+// execWait is how long startedRecord waits for a started process to show its
+// own executable.
+var execWait = 10 * time.Second
+
+// startedRecord is processRecord of a VMM this process has just started, once
+// it runs its own executable. Until its exec a child shows its parent's, and
+// on linux-kvm (Linux 6.8) /proc showed the driver's right after Start had
+// returned: a record of that matches nothing later, and the VMM is lost. So it
+// waits until /proc shows another executable than this process's own, which no
+// VMM runs. The start time is the fork's, which an exec does not change. A VMM
+// that has ended shows no executable, which is processRecord's error at once.
+func startedRecord(pfs procFS, pid int, keep bool) (vmmRecord, error) {
+	deadline := time.Now().Add(execWait)
+	for {
+		own, err := pfs.readlink("/proc/self/exe")
+		if err != nil {
+			return vmmRecord{}, err
+		}
+		r, err := processRecord(pfs, pid, keep)
+		if err != nil || r.exe != strings.TrimSuffix(own, deletedSuffix) {
+			return r, err
+		}
+		if !time.Now().Before(deadline) {
+			return r, fmt.Errorf("process %d still runs the driver's own executable, "+
+				"%s, %s after its start", pid, r.exe, execWait)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// processRecord is a running process's pid-file entry, read from /proc as it
+// is now: for a process just started, use startedRecord. It fails rather than
+// record an entry present could never match, and names an executable deleted
+// since as present compares it, without the kernel's mark.
+func processRecord(pfs procFS, pid int, keep bool) (vmmRecord, error) {
 	r := vmmRecord{pid: pid, keep: keep}
 	proc := "/proc/" + strconv.Itoa(pid)
-	stat, err := os.ReadFile(proc + "/stat")
+	stat, err := pfs.readFile(proc + "/stat")
 	if err != nil {
 		return r, err
 	}
 	if r.start, err = procStartTime(string(stat)); err != nil {
 		return r, fmt.Errorf("%s/stat: %w", proc, err)
 	}
-	if r.exe, err = os.Readlink(proc + "/exe"); err != nil {
+	exe, err := pfs.readlink(proc + "/exe")
+	if err != nil {
 		return r, err
 	}
+	r.exe = strings.TrimSuffix(exe, deletedSuffix)
 	if strings.ContainsAny(r.exe, "\n") {
 		return r, fmt.Errorf("the firecracker path %q holds a newline", r.exe)
 	}

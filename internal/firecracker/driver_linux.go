@@ -114,7 +114,7 @@ func (d *Driver) getRelay(ctx context.Context, workDir string) (*relaysource.Rel
 // directory first.
 func begin(req *driver.BuildRequest, buildID string, slots []Slot,
 	save func(state) error) (slot Slot, workDir string, end func(), err error) {
-	self, err := processRecord(os.Getpid(), false)
+	self, err := processRecord(realHost{}, os.Getpid(), false)
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("looking up the driver's own process: %w", err)
 	}
