@@ -24,6 +24,7 @@ that tag. A build without `VERSION` is version `dev`.
 | `warden-driver-firecracker-linux-amd64` | The driver itself, for the one host it runs on, x86-64 Linux |
 | `registry-entry-firecracker-linux-amd64.json` | Its entry for a driver registry: what its `describe` states, its address in the release and its SHA-256 digest |
 | `third-party-licenses.txt` | The offer of the source below, then the licence texts of everything in the driver |
+| `warden-driver-firecracker-sources.tar` | The source of the GPL programs in the driver, below |
 
 GitHub's x86-64 Linux builds the driver, compiling its guest kernel, runs the
 driver contract's static checks on it and makes its entry by running its
@@ -46,27 +47,23 @@ by a new version.
    git push origin v1.0.0-dev.1
    ```
 
-3. Keep a copy of the source, below.
-
-## Keep the source
+## The source
 
 The driver holds a Linux kernel, compiled here, and Alpine's BusyBox, which are
-under the GPL.
-Every release links their source and offers it for three years, and the offer
-must hold when a link no longer does. Whoever pushes the tag keeps, for those
-three years, the copy this makes, with the release's tag checked out:
+under the GPL. Every release links their source and offers it for three years,
+and the offer must hold when a link no longer does: so the release has the source
+itself, as `warden-driver-firecracker-sources.tar`, and nobody keeps another copy.
 
-```sh
-tools/firecracker-vm/fetch-sources.sh ~/warden-driver-firecracker-sources-v1.0.0-dev.1
-```
-
-It downloads what
+The workflow makes that file with
+[`tools/firecracker-vm/fetch-sources.sh`](../tools/firecracker-vm/fetch-sources.sh),
+which downloads what
 [`tools/firecracker-vm/sources`](../tools/firecracker-vm/sources) pins, Alpine's
 recipes and the upstream files, checks each, and puts the kernel's script and
-configuration beside its source; it needs `curl`, `git`, and `tar` with `xz` and
-`bzip2`. The release runs it too, so that none is published with a link that is
-already dead. A request comes as an issue here;
-answer it with that copy.
+configuration beside its source. A file that cannot be had stops the release, so
+that none is published with a link that is already dead.
+
+A request comes as an issue here: answer it with that file of the release. For
+those three years, do not delete a release.
 
 ## A dry run
 

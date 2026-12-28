@@ -132,6 +132,12 @@ func TestSourcesAreOfThePinsAndOffered(t *testing.T) {
 	if n := strings.Count(offer, "\n- "); n != links+3 {
 		t.Errorf("source-offer.txt has %d links, want %d of the source and 3 more", n, links)
 	}
+	// The offer sends the reader to the archive by the name release.yml gives it.
+	const archive = "warden-driver-firecracker-sources.tar"
+	if !strings.Contains(offer, " the release itself, "+archive+".\n") ||
+		!strings.Contains(read(t, "../../.github/workflows/release.yml"), "-cf release/"+archive+" ") {
+		t.Errorf("source-offer.txt and release.yml do not both name the archive %s", archive)
+	}
 	alpine := regexp.MustCompile(`ALPINE_VERSION="([^"]+)"`).FindStringSubmatch(initramfs)
 	if alpine == nil || !strings.Contains(offer, "from Alpine "+alpine[1]+",") {
 		t.Errorf("source-offer.txt does not name build-initramfs.sh's Alpine %v", alpine)
