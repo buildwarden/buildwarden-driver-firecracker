@@ -95,8 +95,8 @@ func killVMMs(ps processes, recs []vmmRecord) error {
 		}
 		if !time.Now().Before(deadline) {
 			if err != nil {
-				return fmt.Errorf("killed stale VMMs %v, but cannot tell that they "+
-					"are gone: %w", pids(recs), err)
+				return fmt.Errorf("killed stale VMMs %v, but cannot tell that "+
+					"they are gone: %w", pids(recs), err)
 			}
 			return fmt.Errorf("stale VMMs %v did not exit within %s of SIGKILL",
 				pids(recs), reapWait)
