@@ -62,7 +62,7 @@ func rootPartUUID(image string) (string, error) {
 }
 
 const rootFix = "use a GPT cloud image with one root (or one Linux filesystem) " +
-	"partition, such as ubuntu:24.04, or pass another with --image"
+	"partition: " + preparedImageFix
 
 func pickRoot(parts []gptPartition) (gptPartition, error) {
 	for _, typ := range []string{gptTypeRootX86_64, gptTypeLinuxData} {

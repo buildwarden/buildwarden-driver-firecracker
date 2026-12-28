@@ -4,9 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/buildwarden/buildwarden/driver"
+	"github.com/buildwarden/buildwarden/driver/linuxguest"
 	"github.com/buildwarden/buildwarden/ledger"
 )
 
@@ -115,5 +117,53 @@ func TestEnsureRawOfAPreparedImage(t *testing.T) {
 	}
 	if got, err := EnsureRaw(raw); fixOrNone(err) != qemuImgFix {
 		t.Errorf("EnsureRaw of a changed one = %q, %v; want a conversion", got, err)
+	}
+}
+
+// What another driver records as prepared in the cloud image cache, as qemu
+// does its installed Windows base, a qcow2, is no raw image of this driver's:
+// it still reaches the conversion, whose gate judges it.
+func TestEnsureRawOfAnotherDriversPreparedImage(t *testing.T) {
+	isolateCache(t)
+	t.Setenv("PATH", t.TempDir()) // with no qemu-img a conversion is an error
+	if err := os.MkdirAll(linuxguest.ImageDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(linuxguest.ImageDir(), "windows-amd64.qcow2")
+	if err := os.WriteFile(base, []byte("QFI\xfb"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := driver.HashFileSHA256(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := linuxguest.LayerCache().Record(base, sum, "", ledger.LayerSource{
+		Kind: ledger.SourcePrepared, PreparedBy: driver.PreparedBy()}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := sourceInfo(base); err != nil || info.Source.Kind != ledger.SourcePrepared {
+		t.Fatalf("the base is recorded as %+v, %v; want prepared", info, err)
+	}
+	if got, err := EnsureRaw(base); fixOrNone(err) != qemuImgFix {
+		t.Errorf("EnsureRaw = %q, %v; want a conversion", got, err)
+	}
+}
+
+// A build takes no catalog name, so neither the refusal of one nor that of an
+// image with no root partition says to pass one: both name the command that
+// makes the file to pass.
+func TestImageRefusalsNameImagePrepare(t *testing.T) {
+	isolateCache(t)
+	t.Chdir(t.TempDir())
+	_, catalogName := EnsureRaw("ubuntu:24.04")
+	if err := os.WriteFile("disk.raw", []byte("no partitions"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, noRoot := rootPartUUID("disk.raw")
+	for name, err := range map[string]error{"catalog name": catalogName, "no root": noRoot} {
+		if fix := fixOrNone(err); !strings.HasSuffix(fix, "run `warden image prepare "+
+			"--driver firecracker ubuntu:24.04` and give the file it prints as --image") {
+			t.Errorf("%s: %v has the fix %q", name, err, fix)
+		}
 	}
 }

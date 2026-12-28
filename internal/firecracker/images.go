@@ -2,7 +2,9 @@ package firecracker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,17 +119,23 @@ func sourceInfo(source string) (driver.LayerInfo, error) {
 // A source that is itself such a raw image is returned as it is: image prepare
 // prints that file for a build to name, and a second conversion would only copy
 // it. One changed since it was recorded is no longer known as prepared
-// (LayerCache.Lookup), so it passes the gate like any other file.
+// (LayerCache.Lookup), so it passes the gate like any other file. So does what
+// another driver recorded as prepared: the qemu driver keeps a prepared Windows
+// base, a qcow2, in the cloud image cache.
 func EnsureRaw(source string) (string, error) {
 	source, err := filepath.Abs(source)
 	if err != nil {
 		return "", err
 	}
 	info, err := sourceInfo(source)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", driver.Fixable(preparedImageFix, "there is no image file %s", source)
+	}
 	if err != nil {
 		return "", fmt.Errorf("hashing %s: %w", source, err)
 	}
-	if info.Source.Kind == ledger.SourcePrepared {
+	// In ImageDir the record sourceInfo read is this driver's own.
+	if filepath.Dir(source) == ImageDir() && info.Source.Kind == ledger.SourcePrepared {
 		return source, nil
 	}
 	sum := info.SHA256
@@ -193,6 +201,11 @@ func convert(source, raw, sum string) error {
 	}
 	return LayerCache().Record(raw, rawSum, "", rawSource(sum))
 }
+
+// preparedImageFix is how a build gets an image it can name: it takes a file
+// and no catalog name, which only image prepare does.
+const preparedImageFix = "run `warden image prepare --driver firecracker ubuntu:24.04` " +
+	"and give the file it prints as --image"
 
 const qemuImgFix = "install it: apt install qemu-utils (or your distro's equivalent)"
 
