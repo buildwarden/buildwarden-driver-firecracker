@@ -55,12 +55,12 @@ type fakeProcesses struct {
 
 func (f *fakeProcesses) table() processes {
 	return processes{
-		matches: func(p process) (bool, error) {
+		matches: func(p process) (bool, string, error) {
 			if f.failOn[p.PID] {
-				return false, errors.New("permission denied")
+				return false, "", errors.New("permission denied")
 			}
 			l, ok := f.live[p.PID]
-			return ok && l == p, nil
+			return ok && l == p, "no such process", nil
 		},
 		kill: func(pid int) error {
 			if f.killFails[pid] {

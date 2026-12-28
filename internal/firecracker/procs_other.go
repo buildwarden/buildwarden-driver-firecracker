@@ -11,7 +11,7 @@ import (
 // on: every lookup is an error, so a state file that names a process is
 // never reported as reaped here.
 var hostProcesses = processes{
-	matches: func(process) (bool, error) { return false, errNoProcesses() },
+	matches: func(process) (bool, string, error) { return false, "", errNoProcesses() },
 	kill:    func(int) error { return errNoProcesses() },
 }
 

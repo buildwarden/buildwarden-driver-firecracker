@@ -17,9 +17,17 @@ import (
 // copies and work dirs of builds that are no longer running and not in keep,
 // and the partial raw images of conversions that were killed.
 // tempDir is where work dirs are made (empty: the OS temp dir). It needs no
-// container runtime and returns how many resources it removed.
-func Clean(out io.Writer, tempDir string, keep []string) int {
-	return reapVMMs(out) + reapWorkDirs(out, tempDir, keep) + reapConversions(out)
+// container runtime and returns how many resources it removed. A slot's record
+// it had to keep, since a VMM may still run there, is an error returned once
+// the rest is cleaned.
+func Clean(out io.Writer, tempDir string, keep []string) (int, error) {
+	return cleanWith(hostProcesses, out, tempDir, keep)
+}
+
+// cleanWith is Clean over the process table ps.
+func cleanWith(ps processes, out io.Writer, tempDir string, keep []string) (int, error) {
+	killed, err := reapVMMs(ps, out)
+	return killed + reapWorkDirs(out, tempDir, keep) + reapConversions(out), err
 }
 
 // reapConversions removes the *.raw.tmp a killed conversion left in ImageDir,
@@ -62,9 +70,12 @@ func convertLockOf(name string) (string, bool) {
 	return convertLockName(prefix), true
 }
 
-// reapVMMs kills the VMMs recorded on slots no build holds.
-func reapVMMs(out io.Writer) int {
+// reapVMMs kills the VMMs recorded on slots no build holds, each slot as reap
+// does (reapSlot). A slot whose record is kept does not stop the rest: the
+// error, returned at the end, names each one and how to free it.
+func reapVMMs(ps processes, out io.Writer) (int, error) {
 	removed := 0
+	var errs []error
 	pidFiles, _ := filepath.Glob(filepath.Join(driver.LockDir(), "firecracker-slot-*.pids"))
 	for _, p := range pidFiles {
 		n, err := strconv.Atoi(strings.TrimSuffix(
@@ -72,26 +83,13 @@ func reapVMMs(out io.Writer) int {
 		if err != nil {
 			continue
 		}
-		s := Slot(n)
-		unlock, ok, err := driver.TryHostLock(s.LockName())
-		if err != nil || !ok {
-			continue
+		killed, err := reapSlot(ps, out, Slot(n))
+		removed += killed
+		if err != nil {
+			errs = append(errs, err)
 		}
-		b, _ := os.ReadFile(p)
-		live := liveVMMs(parsePidFile(string(b)), realHost{})
-		if len(live) > 0 {
-			if err := killVMMs(live); err != nil {
-				fmt.Fprintf(out, "Killing VMMs on slot %d: %v\n", s, err)
-				unlock()
-				continue
-			}
-			fmt.Fprintf(out, "Killed %d VMM(s) on firecracker slot %d\n", len(live), s)
-			removed += len(live)
-		}
-		_ = os.Remove(p)
-		unlock()
 	}
-	return removed
+	return removed, joinFixable(errs)
 }
 
 // reapWorkDirs removes the rootfs copies and work dirs of builds no longer

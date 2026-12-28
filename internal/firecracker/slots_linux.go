@@ -22,9 +22,11 @@ import (
 
 // acquireSlot takes the first free slot of slots under its host lock. A slot
 // whose recorded VMMs outlived their warden has them killed first (they hold
-// its TAPs); one still held by VMs a --keep-vms build left is skipped. The
-// returned function releases the slot.
-func acquireSlot(slots []Slot) (Slot, func(), error) {
+// its TAPs); one still held by VMs a --keep-vms build left is skipped, and so,
+// saying so, is one whose record cannot be looked at, which may name a VMM
+// that still runs. The returned function releases the slot.
+func acquireSlot(ps processes, slots []Slot) (Slot, func(), error) {
+	var unseen []error
 	for _, s := range slots {
 		unlock, ok, err := driver.TryHostLock(s.LockName())
 		if err != nil {
@@ -33,36 +35,45 @@ func acquireSlot(slots []Slot) (Slot, func(), error) {
 		if !ok {
 			continue
 		}
-		live := slotVMMs(s)
+		look := lookAtSlot(os.ReadFile, ps.matches, pidFilePath(s))
+		live := look.live
 		if anyKept(live) {
+			unlock()
+			continue
+		}
+		if len(look.unseen) > 0 {
+			for _, u := range look.unseen {
+				err := notUsed(s, u, pidFilePath(s))
+				fmt.Fprintf(os.Stderr, "[warden] %v; %s\n", err, remedyOf(err))
+				unseen = append(unseen, err)
+			}
 			unlock()
 			continue
 		}
 		if len(live) > 0 {
 			fmt.Fprintf(os.Stderr, "[warden] slot %d: killing %d VMM(s) left by a "+
 				"warden that did not exit cleanly\n", s, len(live))
-			if err := killVMMs(live); err != nil {
+			if err := killVMMs(ps, live); err != nil {
 				unlock()
 				return 0, nil, err
 			}
 		}
+		for _, d := range look.dropped {
+			fmt.Fprintf(os.Stderr, "[warden] slot %d: %s\n", s, d)
+		}
 		_ = os.Remove(pidFilePath(s))
 		return s, unlock, nil
 	}
-	return 0, nil, driver.Fixable(
-		"wait for a running build to finish, stop VMs left by --keep-vms (warden clean "+
-			"--driver firecracker), or add slots: sudo warden setup --driver "+
-			"firecracker --slots N",
-		"all %d firecracker slots are in use", len(slots))
-}
-
-// slotVMMs returns the VMMs recorded for s that are still running.
-func slotVMMs(s Slot) []vmmRecord {
-	b, err := os.ReadFile(pidFilePath(s))
-	if err != nil {
-		return nil
+	const fix = "wait for a running build to finish, stop VMs left by --keep-vms " +
+		"(warden clean --driver firecracker), or add slots: sudo warden setup " +
+		"--driver firecracker --slots N"
+	if len(unseen) > 0 {
+		// None of these frees a slot whose record cannot be looked at but
+		// adding one, so that slot's own fix comes first.
+		return 0, nil, joinFixable(append(unseen, driver.Fixable("or "+fix,
+			"none of the %d firecracker slots is free", len(slots))))
 	}
-	return liveVMMs(parsePidFile(string(b)), realHost{})
+	return 0, nil, driver.Fixable(fix, "all %d firecracker slots are in use", len(slots))
 }
 
 func anyKept(recs []vmmRecord) bool {
@@ -75,23 +86,41 @@ func anyKept(recs []vmmRecord) bool {
 }
 
 // killVMMs SIGKILLs each VMM and waits up to reapWait for it to be gone, not
-// only unable to run (present): until then it may hold the slot's TAPs.
-func killVMMs(recs []vmmRecord) error {
+// only unable to run (present): until then it may hold the slot's TAPs. One
+// that cannot be looked at is not known to be gone.
+func killVMMs(ps processes, recs []vmmRecord) error {
 	for _, r := range recs {
-		if err := syscall.Kill(r.pid, syscall.SIGKILL); err != nil && !errors.Is(err,
-			syscall.ESRCH) {
+		if err := ps.kill(r.pid); err != nil {
 			return fmt.Errorf("killing stale VMM %d: %w", r.pid, err)
 		}
 	}
 	deadline := time.Now().Add(reapWait)
-	for time.Now().Before(deadline) {
-		if len(liveVMMs(recs, realHost{})) == 0 {
+	for {
+		left, err := anyLeft(ps, recs)
+		if !left && err == nil {
 			return nil
+		}
+		if !time.Now().Before(deadline) {
+			if err != nil {
+				return fmt.Errorf("killed stale VMMs %v, but cannot tell that "+
+					"they are gone: %w", pids(recs), err)
+			}
+			return fmt.Errorf("stale VMMs %v did not exit within %s of SIGKILL",
+				pids(recs), reapWait)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("stale VMMs %v did not exit within %s of SIGKILL", pids(recs),
-		reapWait)
+}
+
+// anyLeft is whether any VMM of recs is still there; an error is one it
+// could not look at.
+func anyLeft(ps processes, recs []vmmRecord) (bool, error) {
+	for _, r := range recs {
+		if ok, _, err := ps.matches(r.process()); ok || err != nil {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 func pids(recs []vmmRecord) []string {

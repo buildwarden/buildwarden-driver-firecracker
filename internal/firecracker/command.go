@@ -232,7 +232,7 @@ func verify(_ context.Context, req *drivercmd.VerifyRequest) (int, int, error) {
 // those in keep_ids (Clean). warden clean --cache removes the whole cache
 // directory, the driver's included, itself.
 func clean(_ context.Context, req *drivercmd.CleanRequest) (int, error) {
-	return Clean(stderrOf(req.Streams), req.TempDir, req.KeepIDs), nil
+	return Clean(stderrOf(req.Streams), req.TempDir, req.KeepIDs)
 }
 
 // The streams of a command that inherits the terminal; nil is the

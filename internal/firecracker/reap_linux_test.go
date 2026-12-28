@@ -18,7 +18,8 @@ import (
 )
 
 // child starts a process that lives until killed, and returns it as a state
-// file names it and a channel closed once it has exited.
+// file names it, once it runs its own executable, and a channel closed once it
+// has exited.
 func child(t *testing.T) (process, <-chan struct{}) {
 	t.Helper()
 	cmd := exec.Command("sleep", "600")
@@ -28,7 +29,7 @@ func child(t *testing.T) (process, <-chan struct{}) {
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
-	rec, err := processRecord(cmd.Process.Pid, false)
+	rec, err := startedRecord(realHost{}, cmd.Process.Pid, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,9 @@ func exitingChild(t *testing.T) (process, <-chan struct{}) {
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
-	rec, err := processRecord(cmd.Process.Pid, false)
+	// The child runs this test binary, so what it shows before its exec is the
+	// same, and startedRecord could not tell the two apart.
+	rec, err := processRecord(realHost{}, cmd.Process.Pid, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,12 +213,8 @@ func TestReapWaitsForExitingVMM(t *testing.T) {
 	if _, err := os.Readlink("/proc/" + strconv.Itoa(vmm.PID) + "/exe"); err == nil {
 		t.Fatal("the exiting child's executable can still be read")
 	}
-	if ok, err := processMatches(vmm); !ok || err != nil {
+	if ok, _, err := processMatches(vmm); !ok || err != nil {
 		t.Fatalf("processMatches(exiting child) = %v, %v; want present", ok, err)
-	}
-	if live := liveVMMs([]vmmRecord{{pid: vmm.PID, start: vmm.Started,
-		exe: vmm.Executable}}, realHost{}); len(live) != 1 {
-		t.Fatalf("liveVMMs = %+v; want the exiting child", live)
 	}
 	if err := os.MkdirAll(driver.LockDir(), 0o700); err != nil {
 		t.Fatal(err)
@@ -224,6 +223,9 @@ func TestReapWaitsForExitingVMM(t *testing.T) {
 		exe: vmm.Executable}})
 	if err := os.WriteFile(pidFilePath(slot), []byte(pids), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if look := lookAtSlot(os.ReadFile, processMatches, pidFilePath(slot)); len(look.live) != 1 {
+		t.Fatalf("lookAtSlot = %+v; want the exiting child live", look)
 	}
 	stateFile, dirs := deadBuild(t, process{}, &slot)
 	var w bytes.Buffer

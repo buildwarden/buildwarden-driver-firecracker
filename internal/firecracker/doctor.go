@@ -261,7 +261,9 @@ func buildLockDir(h host) (string, error) {
 	return driver.LockDir(), nil
 }
 
-// checkOrphans reports VMMs recorded on a slot no build holds. It reads the
+// checkOrphans reports VMMs recorded on a slot no build holds, and what of a
+// slot's record it cannot look at, each with its own fix: warden clean and the
+// next build kill the first and leave the second as they are. It reads the
 // build user's pid files and creates no lock file, so under sudo it leaves
 // nothing root-owned in the user's lock dir.
 func checkOrphans(h host, slots []Slot) error {
@@ -270,17 +272,21 @@ func checkOrphans(h host, slots []Slot) error {
 		return err
 	}
 	var found []string
+	var unseen []error
 	for _, s := range slots {
 		unlock, held, err := h.tryLock(filepath.Join(dir, s.LockName()+".lock"))
 		if err != nil || held {
 			continue
 		}
-		b, err := h.readFile(filepath.Join(dir, s.LockName()+".pids"))
+		path := filepath.Join(dir, s.LockName()+".pids")
+		look := lookAtSlot(h.readFile, func(p process) (bool, string, error) {
+			return present(h, p)
+		}, path)
 		unlock()
-		if err != nil {
-			continue
+		for _, u := range look.unseen {
+			unseen = append(unseen, notUsed(s, u, path))
 		}
-		for _, v := range liveVMMs(parsePidFile(string(b)), h) {
+		for _, v := range look.live {
 			what := fmt.Sprintf("slot %d pid %d", s, v.pid)
 			if v.keep {
 				what += " (--keep-vms)"
@@ -288,11 +294,11 @@ func checkOrphans(h host, slots []Slot) error {
 			found = append(found, what)
 		}
 	}
+	var errs []error
 	if len(found) > 0 {
-		return driver.Fixable("warden clean --driver firecracker (the next build on the "+
-			"slot "+
-			"also kills them, unless --keep-vms left them)",
-			"VMMs with no warden: %s", strings.Join(found, ", "))
+		errs = append(errs, driver.Fixable("warden clean --driver firecracker (the next "+
+			"build on the slot also kills them, unless --keep-vms left them)",
+			"VMMs with no warden: %s", strings.Join(found, ", ")))
 	}
-	return nil
+	return joinFixable(append(errs, unseen...))
 }

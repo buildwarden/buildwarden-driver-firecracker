@@ -75,11 +75,11 @@ func TestLockAsExcludesBuild(t *testing.T) {
 		}
 	}
 	var fe *driver.FixableError
-	if _, _, err := acquireSlot([]Slot{s}); !errors.As(err, &fe) {
+	if _, _, err := acquireSlot(hostProcesses, []Slot{s}); !errors.As(err, &fe) {
 		t.Fatalf("build during setup: %v, want all slots in use", err)
 	}
 	unlock()
-	got, release, err := acquireSlot([]Slot{s})
+	got, release, err := acquireSlot(hostProcesses, []Slot{s})
 	if err != nil || got != s {
 		t.Fatalf("build after setup: slot %d, %v", got, err)
 	}

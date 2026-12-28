@@ -114,7 +114,7 @@ func (d *Driver) getRelay(ctx context.Context, workDir string) (*relaysource.Rel
 // directory first.
 func begin(req *driver.BuildRequest, buildID string, slots []Slot,
 	save func(state) error) (slot Slot, workDir string, end func(), err error) {
-	self, err := processRecord(os.Getpid(), false)
+	self, err := processRecord(realHost{}, os.Getpid(), false)
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("looking up the driver's own process: %w", err)
 	}
@@ -133,7 +133,7 @@ func begin(req *driver.BuildRequest, buildID string, slots []Slot,
 	}
 	// The slot comes first so a busy host fails before the image conversion
 	// and rootfs copy, which can take minutes (UX-04).
-	slot, release, err := acquireSlot(slots)
+	slot, release, err := acquireSlot(hostProcesses, slots)
 	if err != nil {
 		unlockBuild()
 		return 0, "", nil, err

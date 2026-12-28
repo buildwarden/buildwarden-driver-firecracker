@@ -254,4 +254,38 @@ func TestDoctorUnderSudo(t *testing.T) {
 		t.Errorf("sudo doctor locked %v, released %v; want slot 0's existing lock",
 			h.locked, h.unlocked)
 	}
+	// A record doctor cannot look at has a fix of its own: warden clean keeps
+	// it and the next build skips the slot, so neither frees it.
+	const cleanFix = "to fix: warden clean --driver firecracker"
+	freeSlot0 := unseenFix(filepath.Join(filepath.FromSlash(jeffLocks),
+		Slot(0).LockName()+".pids"))
+	out.Reset()
+	h.files["/proc/4242/stat"] = "unreadable"
+	doctor(h, &out, func(net.IP) bool { return false }, buildlink.Default(), nil)
+	for _, want := range []string{"warn  orphaned VMMs",
+		"slot 0 is not used: the VMM recorded as pid 4242", "to fix: " + freeSlot0 + "\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sudo doctor output lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, wrong := range []string{cleanFix, "VMMs with no warden"} {
+		if strings.Contains(out.String(), wrong) {
+			t.Errorf("sudo doctor says %q of a record it cannot look at:\n%s", wrong,
+				out.String())
+		}
+	}
+	// With an orphan on another slot too, the line gives both fixes.
+	out.Reset()
+	h.heldLocks[slotLockPath(1)] = false
+	h.files[filepath.Join(filepath.FromSlash(jeffLocks), Slot(1).LockName()+".pids")] =
+		"4343 987654 - /usr/local/bin/firecracker\n"
+	h.files["/proc/4343/stat"] = statLine
+	h.links["/proc/4343/exe"] = "/usr/local/bin/firecracker"
+	doctor(h, &out, func(net.IP) bool { return false }, buildlink.Default(), nil)
+	for _, want := range []string{"VMMs with no warden: slot 1 pid 4343; slot 0 is not used: ",
+		cleanFix, "; " + freeSlot0 + "\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sudo doctor output lacks %q:\n%s", want, out.String())
+		}
+	}
 }

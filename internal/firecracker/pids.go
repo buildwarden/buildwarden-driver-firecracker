@@ -47,24 +47,26 @@ func formatPidFile(recs []vmmRecord) string {
 	return b.String()
 }
 
-// parsePidFile reads a pid file, skipping lines it cannot parse (a torn write
-// leaves nothing to kill).
-func parsePidFile(s string) []vmmRecord {
-	var recs []vmmRecord
-	for _, line := range strings.Split(s, "\n") {
+// parsePidFile reads a pid file. bad are the lines that record no VMM (a torn
+// write leaves nothing to look at or kill); an empty file, which no build
+// writes whole, is one such line.
+func parsePidFile(s string) (recs []vmmRecord, bad []string) {
+	for _, line := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
 		f := strings.SplitN(line, " ", 4)
 		if len(f) < 4 || f[3] == "" || (f[2] != "keep" && f[2] != "-") {
+			bad = append(bad, line)
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		start, err2 := strconv.ParseUint(f[1], 10, 64)
 		if err1 != nil || err2 != nil || pid <= 1 {
+			bad = append(bad, line)
 			continue
 		}
 		recs = append(recs, vmmRecord{pid: pid, start: start, exe: f[3],
 			keep: f[2] == "keep"})
 	}
-	return recs
+	return recs, bad
 }
 
 // procStartTime returns field 22 (starttime) of a /proc/<pid>/stat line. The
@@ -91,16 +93,84 @@ type procFS interface {
 	readDir(path string) ([]string, error)
 }
 
-// liveVMMs returns the recorded VMMs still there (present).
-func liveVMMs(recs []vmmRecord, proc procFS) []vmmRecord {
-	var live []vmmRecord
+// deletedSuffix is what the kernel adds to /proc/<pid>/exe once the file is
+// deleted, as an upgrade of firecracker does while a VMM runs.
+const deletedSuffix = " (deleted)"
+
+// process is the process r records.
+func (r vmmRecord) process() process {
+	return process{PID: r.pid, Started: r.start, Executable: r.exe}
+}
+
+// dropped says that r's entry goes from its slot's pid file, and why: what
+// was recorded and what present found in its place. An entry dropped wrongly
+// loses a VMM that still runs, and this line is then all that tells.
+func (r vmmRecord) dropped(found string) string {
+	return fmt.Sprintf("dropping the record of pid %d (recorded: started at tick %d, "+
+		"runs %s; found: %s)", r.pid, r.start, r.exe, found)
+}
+
+// droppedLine is dropped for a line parsePidFile could not read.
+func droppedLine(line string) string {
+	return fmt.Sprintf("dropping a line of its pid file that records no VMM: %q", line)
+}
+
+// slotLook is what is found of the VMMs a slot's pid file records.
+type slotLook struct {
+	live []vmmRecord // still there (present)
+	// unseen says what could not be looked at, a VMM or the pid file itself.
+	// The pid file is then to be kept, and the user told unseenFix.
+	unseen []string
+	// dropped says which entries go when the pid file is removed.
+	dropped []string
+}
+
+// lookAtSlot looks at each VMM the pid file at path records. A build records
+// its VMMs, and everyone looks, with the slot's lock held, and a VMM is
+// recorded only once it runs its own executable (startedRecord), so none is
+// seen before that.
+func lookAtSlot(readFile func(string) ([]byte, error),
+	matches func(process) (bool, string, error), path string) slotLook {
+	var l slotLook
+	b, err := readFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l
+	}
+	if err != nil {
+		l.unseen = append(l.unseen, fmt.Sprintf("its pid file cannot be read: %v", err))
+		return l
+	}
+	recs, bad := parsePidFile(string(b))
+	for _, line := range bad {
+		l.dropped = append(l.dropped, droppedLine(line))
+	}
 	for _, r := range recs {
-		p := process{PID: r.pid, Started: r.start, Executable: r.exe}
-		if ok, _ := present(proc, p); ok {
-			live = append(live, r)
+		ok, found, err := matches(r.process())
+		switch {
+		case err != nil:
+			l.unseen = append(l.unseen, fmt.Sprintf(
+				"the VMM recorded as pid %d (%s) cannot be looked at: %v",
+				r.pid, r.exe, err))
+		case ok:
+			l.live = append(l.live, r)
+		default:
+			l.dropped = append(l.dropped, r.dropped(found))
 		}
 	}
-	return live
+	return l
+}
+
+// unseenFix is how a user frees a slot whose pid file, at path, is kept
+// because the driver cannot look at what it records, which may never change.
+func unseenFix(path string) string {
+	return "stop the firecracker it left, if one runs (pgrep -a firecracker), then " +
+		"remove " + path
+}
+
+// notUsed is the error of slot s, whose record at path has something, unseen,
+// that cannot be looked at: no build takes the slot until the user frees it.
+func notUsed(s Slot, unseen, path string) error {
+	return driver.Fixable(unseenFix(path), "slot %d is not used: %s", s, unseen)
 }
 
 // present reports whether the process p records is still there: its pid
@@ -110,44 +180,51 @@ func liveVMMs(recs []vmmRecord, proc procFS) []vmmRecord {
 // memory, and with it /proc/<pid>/exe, before it closes the files the
 // threads share, so a VMM in that state still holds its TAPs (a large
 // guest's memory takes seconds to free). It is gone once it is a zombie
-// with no other thread, which holds nothing. An error is a process present
-// cannot look at.
-func present(pfs procFS, p process) (bool, error) {
+// with no other thread, which holds nothing. found says what is there when p
+// is not. An error is a process present cannot look at.
+func present(pfs procFS, p process) (ok bool, found string, err error) {
+	const none = "no process with that pid"
 	proc := "/proc/" + strconv.Itoa(p.PID)
 	stat, err := pfs.readFile(proc + "/stat")
 	if gone(err) {
-		return false, nil
+		return false, none, nil
 	}
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	start, err := procStartTime(string(stat))
 	if err != nil {
-		return false, fmt.Errorf("%s/stat: %w", proc, err)
+		return false, "", fmt.Errorf("%s/stat: %w", proc, err)
 	}
 	if start != p.Started {
-		return false, nil
+		return false, fmt.Sprintf("another process, started at tick %d", start), nil
 	}
 	exe, err := pfs.readlink(proc + "/exe")
 	if err == nil {
-		return strings.TrimSuffix(exe, " (deleted)") == p.Executable, nil
+		if strings.TrimSuffix(exe, deletedSuffix) != p.Executable {
+			return false, "a process started then that runs " + exe, nil
+		}
+		return true, "", nil
 	}
 	if !gone(err) {
-		return false, err
+		return false, "", err
 	}
 	tasks, err := pfs.readDir(proc + "/task")
 	if gone(err) {
-		return false, nil
+		return false, none, nil
 	}
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	for _, t := range tasks {
 		if t != strconv.Itoa(p.PID) {
-			return true, nil
+			return true, "", nil
 		}
 	}
-	return procState(string(stat)) != "Z", nil
+	if procState(string(stat)) == "Z" {
+		return false, "it has exited", nil
+	}
+	return true, "", nil
 }
 
 // procState is field 3 (state) of a /proc/<pid>/stat line, counted from the
