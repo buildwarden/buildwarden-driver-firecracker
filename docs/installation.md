@@ -39,8 +39,8 @@ grep "sha256:$(sha256sum warden-driver-firecracker-linux-amd64 | cut -d' ' -f1)\
 The last line prints the entry's `location` when the file has the digest there,
 and nothing when it has not. The digest shows that the file is the one released,
 not who made it: nothing is signed. Then save the file as
-`warden-driver-firecracker` beside `warden`, where `sudo warden` finds it too:
-`sudo` has a `PATH` of its own.
+`warden-driver-firecracker` beside `warden`, which looks there too when it runs
+under `sudo`, whose `PATH` is not yours.
 
 ```sh
 sudo install -m 0755 warden-driver-firecracker-linux-amd64 \
@@ -67,7 +67,8 @@ dist/warden driver list          # firecracker: beside warden
 ```
 
 `dist/warden` finds `dist/warden-driver-firecracker` beside itself and runs
-it; the commands below that say `warden` are then `dist/warden`.
+it; in the commands below, `warden` and `"$(command -v warden)"` are then
+`dist/warden`.
 The driver is one file, about 65 MB, of which the guest kernel is 45: to
 install it elsewhere, copy it beside another `warden` or into a directory on
 `PATH`. Under `sudo` the same lookup holds, so `sudo dist/warden setup` runs the
@@ -77,18 +78,23 @@ gives it another.
 ## First-time setup
 
 ```sh
-sudo warden setup --driver firecracker       # network slots (each boot)
-sudo warden doctor --driver firecracker      # every part of the build link
+sudo "$(command -v warden)" setup --driver firecracker    # network slots (each boot)
+sudo "$(command -v warden)" doctor --driver firecracker   # every part of the build link
 warden doctor --driver firecracker
 ```
+
+`sudo` gets `warden`'s path because it looks for a command on a `PATH` of its
+own, which on Debian and Ubuntu has no `~/.local/bin`, where `warden`'s
+`install.sh` puts it. Where the driver's guide or a message says `sudo warden`,
+give the path the same way.
 
 The slots do not survive a reboot; the [driver's guide](driver.md#setup)
 shows a systemd unit that re-creates them at boot. Setup refuses, with the
 fix, when the host's `FORWARD` policy is `ACCEPT`, when firewalld is running
 and does not put the slots' upstream TAPs in its trusted zone, and while any
 slot is in use by a build or by VMs a `--keep-vms` build left running. Run
-`sudo warden doctor --driver firecracker` too: only root checks every
-part of the [build link](driver.md#the-build-link).
+`doctor` with `sudo` too, as above: only root checks every part of the
+[build link](driver.md#the-build-link).
 
 Optionally cache the default disk image before the first build, so that
 build does not pay for the download and conversion:

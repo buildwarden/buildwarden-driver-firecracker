@@ -211,11 +211,11 @@ func TestAnotherSourceStopsTheBuild(t *testing.T) {
 }
 
 // fetch-sources.sh keeps what the kernel is built with and each recipe's whole
-// directory, their upstream files and the licence texts in those, and downloads nothing it has; and it stops, saying which,
-// at a file with another content, at a sum or a version the recipe does not
-// give, and at a source that does not answer. Local files stand in for the
-// network: git's configuration maps the address of aports to a repository
-// here, and curl is a script.
+// directory, their upstream files and the licence texts in those, and downloads
+// nothing it has; and it stops, saying which, at a file with another content,
+// at a sum or a version the recipe does not give, and at a source that does not
+// answer. Local files stand in for the network: git's configuration maps the
+// address of aports to a repository here, and curl is a script.
 func TestFetchSources(t *testing.T) {
 	posix(t, "git", "tar", "gzip")
 	dir := t.TempDir()
