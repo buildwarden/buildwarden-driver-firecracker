@@ -20,7 +20,8 @@ ROOTFS_DIR="$SCRIPT_DIR/.rootfs"
 ALPINE_VERSION="3.21"
 ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION}/main/x86_64"
 # Pinned for reproducible assets. Alpine keeps only a branch's current
-# package, so when it moves the download fails: set both from the new one.
+# package, so when it moves the download fails: set both from the new one, and
+# its source in the file sources, which every release offers.
 BUSYBOX_VERSION="1.37.0-r15"
 BUSYBOX_SHA256="70b3e33622ef605102f3d0d589ff8bc3aa7f7b10438348f7e78b867225f5f92c"
 BUSYBOX_APK="busybox-static-${BUSYBOX_VERSION}.apk"
@@ -39,6 +40,26 @@ fetch_busybox() {
         mv "$CACHE_DIR/$BUSYBOX_APK.part" "$CACHE_DIR/$BUSYBOX_APK"
     fi
     (cd "$CACHE_DIR" && echo "$BUSYBOX_SHA256  $BUSYBOX_APK" | sha256sum -c -)
+}
+
+# check_source refuses a package that another source built than the one the file
+# sources pins for it, by what the package says of itself, so that it is never
+# moved without its source.
+check_source() {
+    # tar stops after the apk's data segment, hence || true.
+    info="$(tar -xzOf "$CACHE_DIR/$BUSYBOX_APK" .PKGINFO 2>/dev/null || true)"
+    recipe="recipe"
+    for field in origin pkgver commit license; do
+        recipe="$recipe $(printf '%s\n' "$info" | sed -n "s/^$field = //p")"
+    done
+    if ! grep -qxF "$recipe" "$SCRIPT_DIR/sources"; then
+        echo "Error: $BUSYBOX_APK was built from this source, which" >&2
+        echo "tools/firecracker-vm/sources does not have:" >&2
+        echo "  $recipe" >&2
+        echo "Set it there, with its files, and in" >&2
+        echo "tools/firecracker-vm/source-offer.txt." >&2
+        exit 1
+    fi
 }
 
 build_initramfs() {
@@ -95,6 +116,7 @@ LEASE
 }
 
 fetch_busybox
+check_source
 build_initramfs
 
 echo ""

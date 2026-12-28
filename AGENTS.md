@@ -30,7 +30,8 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 | The driver: its commands for the kit, run, reap, doctor, setup, images, clean | [`internal/firecracker/`](internal/firecracker/); `command.go` maps the contract's commands |
 | The relay it runs: the pinned release, its keys, its VM's size, its console | `internal/firecracker/relay.go`, `console.go`; the release is [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay)'s |
 | The guest files the driver embeds (the build VM's kernel, the direct-boot initramfs and its stamp, `warden-io`) | [`internal/firecracker/guestfiles/`](internal/firecracker/guestfiles/), written there untracked by `make assets`, which `make build` runs; nothing else finds a guest file, and a test in `cmd/warden-driver-firecracker` checks that no file names a lookup of the kit's |
-| The build VM's kernel and the direct-boot initramfs, and their pins | [`tools/firecracker-vm/`](tools/firecracker-vm/); when a kernel pin moves, its `output/kernel.config` is checked in as `kernel.config` |
+| The build VM's kernel and the direct-boot initramfs, and their pins | [`tools/firecracker-vm/`](tools/firecracker-vm/); when a kernel pin moves, its `output/kernel.config` is checked in as `kernel.config`; a pin moves with its source, in `sources` and `source-offer.txt` there |
+| How the driver is released: tags, a release's files, a dry run, the source kept | [`docs/releasing.md`](docs/releasing.md); `.github/workflows/release.yml`, whose steps common to every driver are the kit's `driver-release` |
 | The native proof of the build link (DRV-83) | [`tools/build-link/`](tools/build-link/), built by `make build-link` |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
 | The kit, `warden`, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
@@ -46,12 +47,13 @@ the driver, linked into `warden`, until its removal; changes are made here.
 
 `make test` runs the unit tests: the commands over a fake host, reap over
 live processes (Linux), the relay's keys, size, console and end over a program
-in Firecracker's place (Linux), `tools/build-link`'s verdicts, and the kernel
-config. CI also runs `make lint` for
+in Firecracker's place (Linux), `tools/build-link`'s verdicts, the kernel
+config, the source pinned for what `tools/firecracker-vm` makes, and a released
+driver's `describe`. CI also runs `make lint` for
 Linux, macOS and Windows, `make build`, which compiles the guest kernel, `make
 test-assets`, which checks the four files embedded, and the driver contract's
 static tier (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier
-static"`).
+static"`). A pull request labelled `release` also gets a dry run of the release.
 
 How `linux-kvm` validates, from this repository at the pushed head, with no
 other `warden-driver-firecracker` on `PATH`, after `make build`, with
@@ -174,6 +176,21 @@ set takes them from a file, `--config $S/<case>.toml`.
       refused by a build, and `doctor` fails on its `guest files` line, both
       with `this warden-driver-firecracker was built without its guest files`
       and its fix, and no Firecracker starts.
+12. A release's file, when the pull request has the label `release`, from the
+    artifact `release` of the dry run at the pushed head, downloaded as
+    [`docs/releasing.md`](docs/releasing.md), "A dry run", says, its execute
+    permission restored there:
+    - `go tool driver-release check
+      release/registry-entry-firecracker-linux-amd64.json
+      release/warden-driver-firecracker-linux-amd64` passes and says that
+      `describe was run`.
+    - Copied alone into an empty directory as `warden-driver-firecracker`, that
+      file passes `make driver-conformance DRIVER=<it>
+      DRIVER_CONFORMANCE_FLAGS="--tier static"`.
+    - With that directory first on `PATH`, `warden` in another and no `go`
+      there: `doctor` ends with `ok`, and a direct-boot build and an Ubuntu
+      24.04 build pass, with `warden inspect`. Their kernel is the one GitHub's
+      Linux compiled, not this host's.
 
 At the end the host's own slots are put back as they were found (its
 `warden-firecracker.service`, or `setup` with their number), and `sudo

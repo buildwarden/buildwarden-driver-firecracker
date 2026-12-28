@@ -14,12 +14,13 @@ and `sudo warden doctor` checks every part ([The build link](#the-build-link)).
 
 The driver is the program `warden-driver-firecracker`, which `warden` runs
 through the driver contract. `warden` finds it on `PATH`, else beside
-itself, and then runs it in place of the copy linked into `warden`, which is
-frozen; `warden driver list` shows which runs
+itself, and then runs it in place of the old copy compiled into `warden`, which
+is frozen; `warden driver list` shows which runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
-[Installation](installation.md) builds it with `warden` beside it. It is one
-file: what it puts into a build VM is embedded in it when it is built
-([Guest files](#guest-files)), so it can be copied anywhere by itself.
+[Installation](installation.md) takes it from a release, or builds it with
+`warden` beside it. It is one file: what it puts into a build VM is embedded in
+it when it is built ([Guest files](#guest-files)), so it can be copied anywhere
+by itself.
 
 ## Requirements
 
@@ -44,13 +45,14 @@ arm64 hosts are not supported yet.
 
 Every build VM boots a pinned guest kernel (Linux 6.1 LTS with every feature
 built in), a direct-boot build a small initramfs too, and each runs
-`warden-io`. Build the driver, on an x86_64 Linux host, in this repository:
+`warden-io`. Take the driver from a [release](installation.md#from-a-release), or
+build it, on an x86_64 Linux host, in this repository:
 
 ```sh
 make build
 ```
 
-It makes the driver's four guest files and embeds them in
+`make build` makes the driver's four guest files and embeds them in
 `dist/warden-driver-firecracker`:
 
 - the kernel (`tools/firecracker-vm/build-kernel.sh`), compiled from kernel.org's

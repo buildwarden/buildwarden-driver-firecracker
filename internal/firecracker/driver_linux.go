@@ -173,7 +173,7 @@ func stateSaver(stateFile string) func(state) error {
 // guest other than Linux, plus the refusal of a link a host interface uses.
 func (d *Driver) buildPreflight(req *driver.BuildRequest) (*preflighted, error) {
 	if req.GuestOS != "" && req.GuestOS != "linux" {
-		return nil, driver.Fixable("drop --guest-os, or use --driver qemu or hyperv for "+
+		return nil, driver.Fixable("drop --guest, or use --driver qemu or hyperv for "+
 			"Windows",
 			"--driver firecracker runs Linux guests only")
 	}

@@ -13,18 +13,29 @@ import (
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
 )
 
-// Version is the driver's version: dev unless set at link time. describe
-// reports it, and cmd/warden-driver-firecracker gives it to the kit for the
-// layer stamp (driver.PreparedBy).
-var Version = "dev"
+// devVersion is the version of a driver that no release made.
+const devVersion = "dev"
+
+// Version is the driver's version: dev unless set at link time, as make build
+// does with its VERSION. describe reports it, and cmd/warden-driver-firecracker
+// gives it to the kit for the layer stamp (driver.PreparedBy).
+var Version = devVersion
 
 // BugURL is where the driver's defects are reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-firecracker/issues/new"
 
-// Instructions is the page describe gives for what the driver needs on the
-// host: this repository's installation page.
-const Instructions = "https://github.com/buildwarden/buildwarden-driver-firecracker/" +
-	"blob/main/docs/installation.md"
+// instructions is the page describe gives for what the driver needs on the
+// host: this repository's installation page, at the tag of a released version,
+// so that it says what that driver needs whatever later ones do, and on main
+// for a dev build.
+func instructions(version string) string {
+	ref := "main"
+	if version != devVersion {
+		ref = "v" + version
+	}
+	return "https://github.com/buildwarden/buildwarden-driver-firecracker/blob/" + ref +
+		"/docs/installation.md"
+}
 
 // imageOS is the system of the one guest the driver runs, and prepares an
 // image for.
@@ -43,7 +54,7 @@ func Command() *drivercmd.Driver {
 		Describe: drivercmd.Describe{Name: "firecracker", Version: Version,
 			Vendor: "buildwarden", BugURL: BugURL, Guests: []string{guest},
 			External: &drivercmd.External{Executables: []string{"firecracker"},
-				Instructions: Instructions},
+				Instructions: instructions(Version)},
 			Capabilities: drivercmd.Capabilities{Keep: "running", Exited: true,
 				Containerfile: "translate", ImageOS: []string{imageOS},
 				DefaultImageOS: imageOS, RelayShapes: []string{relayEntry}},

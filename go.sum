@@ -2,8 +2,8 @@ github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
-github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227010036-529d25b22543 h1:RuoVzgP2t9bqmmEuXNtk3HBS3Q0tO2mW9i5T9EsKuUs=
-github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227010036-529d25b22543/go.mod h1:ysoxTfuo/0jO8LG3mLNEMZNhuxmLpH/R764K4rxPDIc=
+github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227195546-63ff63c1b2d8 h1:YyW15Hrl8W7bRF5oj8Ah8EQPyalngmzO8X2O0EXpWhw=
+github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227195546-63ff63c1b2d8/go.mod h1:ysoxTfuo/0jO8LG3mLNEMZNhuxmLpH/R764K4rxPDIc=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=

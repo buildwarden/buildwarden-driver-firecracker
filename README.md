@@ -19,15 +19,22 @@ the order of the phases:
 - `internal/firecracker`: its code, with its tests, and in `guestfiles` the
   files it embeds for its build VMs;
 - `tools/firecracker-vm`: the scripts that build its guest kernel and its
-  direct-boot initramfs;
-- `docs/`: the [driver's guide](docs/driver.md) and its
-  [installation](docs/installation.md).
+  direct-boot initramfs, and the source of what they hold, which each release
+  offers;
+- `docs/`: the [driver's guide](docs/driver.md), its
+  [installation](docs/installation.md) and [how it is released](docs/releasing.md).
 
-`go.mod` requires `github.com/buildwarden/buildwarden` at a tag, the kit
+`go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
 pin. `warden`, `warden-io` and the contract's conformance suite are built
 from that pin too, never from a checkout. The relay is a release of
 [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay),
 which the driver downloads ([The relay](docs/driver.md#the-relay)).
+
+## Installing
+
+Each
+[release](https://github.com/buildwarden/buildwarden-driver-firecracker/releases)
+has the driver as one file: [From a release](docs/installation.md#from-a-release).
 
 ## Building
 
@@ -48,4 +55,6 @@ requests only, and reaches `main` in the program's landing merge.
 
 ## License
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](LICENSE). A built driver also holds a Linux
+kernel and Alpine's BusyBox, under the GNU General Public License, version 2:
+[their source](tools/firecracker-vm/source-offer.txt).
