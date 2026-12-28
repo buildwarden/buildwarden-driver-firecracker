@@ -1,5 +1,6 @@
 // Package firecrackervm holds the Firecracker guest boot-asset scripts; its
-// test checks the pinned kernel config without building a kernel.
+// tests check the pinned kernel config without building a kernel, and the
+// source pinned for what the scripts make, which every release offers.
 package firecrackervm
 
 import (
