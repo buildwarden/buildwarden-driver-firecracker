@@ -26,6 +26,7 @@ import (
 // saying so, is one whose record cannot be looked at, which may name a VMM
 // that still runs. The returned function releases the slot.
 func acquireSlot(ps processes, slots []Slot) (Slot, func(), error) {
+	var unseen []error
 	for _, s := range slots {
 		unlock, ok, err := driver.TryHostLock(s.LockName())
 		if err != nil {
@@ -42,8 +43,9 @@ func acquireSlot(ps processes, slots []Slot) (Slot, func(), error) {
 		}
 		if len(look.unseen) > 0 {
 			for _, u := range look.unseen {
-				fmt.Fprintf(os.Stderr, "[warden] slot %d is not used: %s; %s\n",
-					s, u, unseenFix(pidFilePath(s)))
+				err := notUsed(s, u, pidFilePath(s))
+				fmt.Fprintf(os.Stderr, "[warden] %v; %s\n", err, remedyOf(err))
+				unseen = append(unseen, err)
 			}
 			unlock()
 			continue
@@ -62,11 +64,16 @@ func acquireSlot(ps processes, slots []Slot) (Slot, func(), error) {
 		_ = os.Remove(pidFilePath(s))
 		return s, unlock, nil
 	}
-	return 0, nil, driver.Fixable(
-		"wait for a running build to finish, stop VMs left by --keep-vms (warden clean "+
-			"--driver firecracker), or add slots: sudo warden setup --driver "+
-			"firecracker --slots N",
-		"all %d firecracker slots are in use", len(slots))
+	const fix = "wait for a running build to finish, stop VMs left by --keep-vms " +
+		"(warden clean --driver firecracker), or add slots: sudo warden setup " +
+		"--driver firecracker --slots N"
+	if len(unseen) > 0 {
+		// None of these frees a slot whose record cannot be looked at but
+		// adding one, so that slot's own fix comes first.
+		return 0, nil, joinFixable(append(unseen, driver.Fixable("or "+fix,
+			"none of the %d firecracker slots is free", len(slots))))
+	}
+	return 0, nil, driver.Fixable(fix, "all %d firecracker slots are in use", len(slots))
 }
 
 func anyKept(recs []vmmRecord) bool {

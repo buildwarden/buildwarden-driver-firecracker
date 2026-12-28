@@ -93,8 +93,14 @@ func TestAcquireSlotKeepsUnseenRecord(t *testing.T) {
 			}
 			_ = stderrOfRun(t, func() {
 				var fe *driver.FixableError
-				if _, _, err := acquireSlot(ps.table(), []Slot{0}); !errors.As(err, &fe) {
-					t.Errorf("acquireSlot with only that slot = %v; want a fixable error", err)
+				_, _, err := acquireSlot(ps.table(), []Slot{0})
+				if !errors.As(err, &fe) {
+					t.Fatalf("acquireSlot with only that slot = %v; want a fixable error", err)
+				}
+				wantIn(t, fe.Msg, "slot 0 is not used: ")
+				// warden clean frees no such slot, so its own fix comes first.
+				if !strings.HasPrefix(fe.Fix, unseenFix(pidFilePath(0))) {
+					t.Errorf("the fix does not start with how to free slot 0: %s", fe.Fix)
 				}
 			})
 		})
@@ -117,8 +123,8 @@ func TestDroppedRecordIsTold(t *testing.T) {
 		},
 		"clean": func(t *testing.T) string {
 			var w bytes.Buffer
-			if n := reapVMMs(ps, &w); n != 0 {
-				t.Errorf("reapVMMs = %d; want 0", n)
+			if n, err := reapVMMs(ps, &w); n != 0 || err != nil {
+				t.Errorf("reapVMMs = %d, %v; want 0", n, err)
 			}
 			return w.String()
 		},
@@ -144,40 +150,93 @@ func TestDroppedRecordIsTold(t *testing.T) {
 
 // TestCleanKeepsUnseenRecord checks that clean and reap kill the recorded
 // VMM they can look at, and keep and report the record of the one they
-// cannot, which reap returns as an error (DRV-24).
+// cannot, as an error: reap's exit 0 means nothing is left (DRV-24), and
+// clean's follows it.
 func TestCleanKeepsUnseenRecord(t *testing.T) {
 	seen := vmmRecord{pid: 4243, start: 8, exe: fcPath, keep: true}
-	for name, run := range map[string]func(ps processes) (int, string){
-		"clean": func(ps processes) (int, string) {
-			var w bytes.Buffer
-			n := reapVMMs(ps, &w)
-			return n, w.String()
-		},
-		"reap": func(ps processes) (int, string) {
-			n, err := reapSlot(ps, &bytes.Buffer{}, 0)
-			var fe *driver.FixableError
-			if !errors.As(err, &fe) {
-				t.Fatalf("reapSlot = %v; want a fixable error", err)
-			}
-			return n, fe.Msg + "\n" + fe.Fix
-		},
+	for name, run := range map[string]func(ps processes) (int, error){
+		"clean": func(ps processes) (int, error) { return reapVMMs(ps, &bytes.Buffer{}) },
+		"reap":  func(ps processes) (int, error) { return reapSlot(ps, &bytes.Buffer{}, 0) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			isolateCache(t)
 			recordOn(t, 0, vmmRecord{pid: 4242, start: 7, exe: fcPath, keep: true}, seen)
 			ps := &fakeProcesses{failOn: map[int]bool{4242: true},
 				live: map[int]process{4243: seen.process()}}
-			n, out := run(ps.table())
+			n, err := run(ps.table())
+			var fe *driver.FixableError
+			if !errors.As(err, &fe) {
+				t.Fatalf("%s = %v; want a fixable error", name, err)
+			}
 			if n != 1 || len(ps.live) != 0 {
 				t.Errorf("killed %d, left %v; want the one that can be looked at killed", n,
 					ps.live)
 			}
-			wantIn(t, out, "lot 0's record is kept: the VMM recorded as pid 4242",
-				"then remove "+pidFilePath(0))
+			wantIn(t, fe.Msg, "slot 0's record is kept: the VMM recorded as pid 4242")
+			wantIn(t, fe.Fix, "then remove "+pidFilePath(0))
 			if !recordKept(0) {
 				t.Error("the record of a VMM nobody could look at was removed")
 			}
 		})
+	}
+}
+
+// TestCleanFailsAfterTheRest checks that clean, when it keeps the records of
+// a VMM it cannot look at and of one it cannot kill, still cleans the slots
+// after them and a dead build's work directory, and then returns one error
+// that names both slots and the fix of each.
+func TestCleanFailsAfterTheRest(t *testing.T) {
+	isolateCache(t)
+	tmp := t.TempDir()
+	workDir := filepath.Join(tmp, "warden-firecracker-dead5678-x1y2")
+	if err := os.Mkdir(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unkillable := vmmRecord{pid: 4243, start: 8, exe: fcPath}
+	last := vmmRecord{pid: 4244, start: 9, exe: fcPath}
+	recordOn(t, 0, vmmRecord{pid: 4242, start: 7, exe: fcPath})
+	recordOn(t, 1, unkillable)
+	recordOn(t, 2, last)
+	ps := &fakeProcesses{failOn: map[int]bool{4242: true}, killFails: map[int]bool{4243: true},
+		live: map[int]process{4243: unkillable.process(), 4244: last.process()}}
+	var w bytes.Buffer
+	n, err := cleanWith(ps.table(), &w, tmp, nil)
+	if n != 2 {
+		t.Errorf("clean removed %d; want slot 2's VMM and the work directory:\n%s", n, w.String())
+	}
+	assertGone(t, []string{workDir})
+	if !recordKept(0) || !recordKept(1) || recordKept(2) {
+		t.Errorf("records kept: %v %v %v; want slots 0 and 1 alone", recordKept(0),
+			recordKept(1), recordKept(2))
+	}
+	var fe *driver.FixableError
+	if !errors.As(err, &fe) {
+		t.Fatalf("clean = %v; want a fixable error", err)
+	}
+	wantIn(t, fe.Msg, "slot 0's record is kept: ", "slot 1's record is kept: killing process 4243")
+	wantIn(t, fe.Fix, "then remove "+pidFilePath(0), "run warden clean as the user who ran the build")
+}
+
+// TestCleanReusedPid checks that a recorded pid that is now another user's
+// process does not fail the clean. Its executable cannot be read, which for
+// the recorded VMM would keep the record, but its start time, which every user
+// may read, tells that it is not the VMM.
+func TestCleanReusedPid(t *testing.T) {
+	isolateCache(t)
+	h := newFakeHost()
+	h.files["/proc/4242/stat"] = statLine // started at tick 987654
+	ps := processes{matches: matchesOver(&deniedExe{fakeHost: h}), kill: func(pid int) error {
+		t.Errorf("clean killed pid %d, another user's process", pid)
+		return nil
+	}}
+	recordOn(t, 0, vmmRecord{pid: 4242, start: 7, exe: fcPath})
+	var w bytes.Buffer
+	if n, err := cleanWith(ps, &w, t.TempDir(), nil); n != 0 || err != nil {
+		t.Fatalf("clean = %d, %v; want 0 and no error", n, err)
+	}
+	wantIn(t, w.String(), "found: another process, started at tick 987654)")
+	if recordKept(0) {
+		t.Error("the record of a VMM that is gone was kept")
 	}
 }
 

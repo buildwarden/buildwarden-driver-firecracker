@@ -162,6 +162,12 @@ func unseenFix(path string) string {
 		"remove " + path
 }
 
+// notUsed is the error of slot s, whose record at path has something, unseen,
+// that cannot be looked at: no build takes the slot until the user frees it.
+func notUsed(s Slot, unseen, path string) error {
+	return driver.Fixable(unseenFix(path), "slot %d is not used: %s", s, unseen)
+}
+
 // present reports whether the process p records is still there: its pid
 // exists with the recorded start time, and either runs the recorded
 // executable or is exiting with a thread left. A process killed is not gone
