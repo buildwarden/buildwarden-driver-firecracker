@@ -8,9 +8,9 @@ name: ci
 # SHA, its version in a comment; a timeout on every job; one run per pull
 # request.
 #
-# The driver contract's lifecycle tier, and buildwarden's firecracker tier-2
-# checklist, need a KVM host: they run in native validation on linux-kvm
-# (AGENTS.md, Tests).
+# vm-build boots real VMs on the hosted runner's KVM. The driver contract's
+# lifecycle tier and the rest of what needs a KVM host run in native validation
+# on linux-kvm (AGENTS.md, Tests).
 
 on:
   pull_request:
@@ -79,9 +79,158 @@ jobs:
       - run: make test-assets
       - run: make build-link
       - run: make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: driver
+          path: dist/warden-driver-firecracker
+          if-no-files-found: error
+          retention-days: 1 # for vm-build alone
+
+  # Builds in real VMs: the driver the build job made, run by a released warden
+  # on a released Firecracker, both pinned by version and digest and moved
+  # together by hand. Nothing of this repository but that driver is used, so
+  # there is no checkout. Each command names the driver by its file: warden then
+  # looks up no other, neither the old copy linked into it nor a registry's.
+  vm-build:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WARDEN_VERSION: 0.7.0-dev.10
+      WARDEN_SHA256: c2c4bae34d1538c8031de850eefa51b5f38d71cb3d2042056a3441fa116154c5
+      FIRECRACKER_VERSION: v1.17.0
+      FIRECRACKER_SHA256: 06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558
+      DRIVER: ${{ github.workspace }}/driver/warden-driver-firecracker
+    # bash named here has pipefail, which the default shell has not.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: driver
+          path: driver
+      - run: chmod +x "$DRIVER" # an artifact keeps no permissions
+      # A hosted runner has /dev/kvm closed to its user, whom setup wants in the
+      # kvm group; the group reaches no shell already running, hence the mode.
+      - name: Open /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo usermod -aG kvm "$USER"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils genisoimage nftables iptables
+      - name: Install warden and Firecracker
+        run: |
+          mkdir download
+          cd download
+          curl -fsSL --retry 3 -o warden.tgz "https://github.com/buildwarden/buildwarden/releases/download/v$WARDEN_VERSION/buildwarden_${WARDEN_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o firecracker.tgz "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER_VERSION/firecracker-$FIRECRACKER_VERSION-x86_64.tgz"
+          sha256sum -c << END
+          $WARDEN_SHA256  warden.tgz
+          $FIRECRACKER_SHA256  firecracker.tgz
+          END
+          tar -xzf warden.tgz warden
+          tar -xzf firecracker.tgz
+          sudo install -m 0755 warden /usr/local/bin/warden
+          sudo install -m 0755 "release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64" \
+            /usr/local/bin/firecracker
+          firecracker --version
+      # Docker leaves the runner's FORWARD policy at DROP, as setup requires.
+      - name: Setup and doctor
+        run: |
+          sudo warden setup --driver "$DRIVER" --slots 2
+          sudo warden doctor --driver "$DRIVER"
+          warden doctor --driver "$DRIVER"
+      # driver.json is warden's record of the file that ran the build: it must
+      # be the build job's driver.
+      - name: Direct-boot build
+        run: |
+          mkdir direct
+          printf '#!/bin/sh\necho hello from firecracker\n' > direct/build.sh
+          warden build --driver "$DRIVER" --script direct/build.sh -o out-direct direct
+          warden inspect out-direct
+          cat out-direct/driver.json
+          sum=$(sha256sum "$DRIVER" | cut -d' ' -f1)
+          jq -e --arg sum "$sum" '.sha256 == $sum' out-direct/driver.json
+      - name: Ubuntu 24.04 build with a context file and an HTTPS fetch
+        run: |
+          mkdir ubuntu
+          echo payload > ubuntu/input.txt
+          cat > ubuntu/build.sh << 'END'
+          #!/bin/sh
+          set -e
+          curl -fsS http://cwd/input.txt -o /tmp/input.txt
+          grep -qx payload /tmp/input.txt
+          curl -fsS https://example.com/ -o /dev/null
+          END
+          warden image prepare --driver "$DRIVER" ubuntu:24.04 2>&1 | tee prepare.log
+          image=$(sed -n 's/^Base image ready: //p' prepare.log)
+          warden build --driver "$DRIVER" --script ubuntu/build.sh --image "$image" -o out-ubuntu ubuntu
+          warden inspect --verify-disks out-ubuntu
+      # A build ended midway by Ctrl-C (exit 130), by SIGTERM (exit 1), and by
+      # its VMs killed (exit 1). Neither these nor the builds above leave a VM, a
+      # directory of the build in /tmp or a disk image's copy in the cache. That a
+      # running build has a directory there shows that the check sees one.
+      - name: Interrupted, terminated and killed builds, and nothing left
+        run: |
+          dirs() {
+            find /tmp -mindepth 1 -maxdepth 1 -name 'warden-*'
+            find "$HOME/.cache/warden/firecracker/work" -mindepth 1 -maxdepth 1
+          }
+          running() {
+            for _ in $(seq 60); do
+              if [ "$(pgrep -cx firecracker)" -ge 2 ]; then
+                sleep 5
+                dirs | grep '^/tmp/warden-firecracker-'
+                return
+              fi
+              sleep 1
+            done
+            echo "::error::the build's two VMs did not start"
+            return 1
+          }
+          nothing_left() {
+            local dirs
+            dirs=$(dirs)
+            if pgrep -ax firecracker || [ -n "$dirs" ]; then
+              echo "$dirs"
+              echo "::error::$1 left a VM or a directory"
+              return 1
+            fi
+          }
+          nothing_left "a finished build"
+          mkdir sleep
+          printf '#!/bin/sh\necho started\nsleep 600\n' > sleep/build.sh
+          for end in INT TERM kill; do
+            warden build --driver "$DRIVER" --script sleep/build.sh -o "out-$end" sleep &
+            pid=$!
+            running
+            want=1
+            case $end in
+              INT) want=130; kill -s INT "$pid" ;;
+              TERM) kill -s TERM "$pid" ;;
+              kill) pkill -9 -x firecracker ;;
+            esac
+            code=0
+            wait "$pid" || code=$?
+            echo "$end: exit $code, want $want"
+            [ "$code" = "$want" ]
+            nothing_left "$end"
+          done
+      - if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vm-build-output
+          path: out-*
+          if-no-files-found: ignore
+          retention-days: 14
 
   ci-ok:
-    needs: [lint, test, build]
+    needs: [lint, test, build, vm-build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

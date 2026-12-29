@@ -55,6 +55,16 @@ test-assets`, which checks the four files embedded, and the driver contract's
 static tier (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier
 static"`). A pull request labelled `release` also gets a dry run of the release.
 
+CI's `vm-build` boots VMs on a hosted runner with KVM: the driver CI just built,
+named by its file, under a released `warden` and Firecracker, each pinned in
+`.github/workflows/ci.yml` by version and digest. It runs setup and doctor, a
+direct-boot build, an Ubuntu 24.04 build with a file of the context and an HTTPS
+page, and builds ended by `SIGINT`, by `SIGTERM` and by their VMMs killed, and
+checks that none leaves a VM or a directory behind. Everything else that needs a
+VM only the `linux-kvm` round below covers: `warden` at the kit pin, `kill -9`
+of `warden` or the driver, `--keep-vms` and `clean`, the suite's lifecycle tier,
+the proof of the build link, the relay's options and failures, and timing.
+
 How `linux-kvm` validates, from this repository at the pushed head, with no
 other `warden-driver-firecracker` on `PATH`, after `make build`, with
 `dist/warden`. Every case runs unattended; a session that cannot run `sudo`
