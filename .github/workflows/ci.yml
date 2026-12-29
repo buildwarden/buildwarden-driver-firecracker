@@ -172,17 +172,20 @@ jobs:
           warden build --driver "$DRIVER" --script ubuntu/build.sh --image "$image" -o out-ubuntu ubuntu
           warden inspect --verify-disks out-ubuntu
       # A build ended midway by Ctrl-C (exit 130), by SIGTERM (exit 1), and by
-      # its VMs killed (exit 1). Neither these nor the builds above leave a VM or
-      # a work directory; that the work directory is there while a build runs
-      # shows that the check looks in the right place.
+      # its VMs killed (exit 1). Neither these nor the builds above leave a VM, a
+      # directory of the build in /tmp or a disk image's copy in the cache. That a
+      # running build has a directory there shows that the check sees one.
       - name: Interrupted, terminated and killed builds, and nothing left
         run: |
-          work=$HOME/.cache/warden/firecracker/work
+          dirs() {
+            find /tmp -mindepth 1 -maxdepth 1 -name 'warden-*'
+            find "$HOME/.cache/warden/firecracker/work" -mindepth 1 -maxdepth 1
+          }
           running() {
             for _ in $(seq 60); do
               if [ "$(pgrep -cx firecracker)" -ge 2 ]; then
                 sleep 5
-                [ -n "$(ls -A "$work")" ]
+                dirs | grep '^/tmp/warden-firecracker-'
                 return
               fi
               sleep 1
@@ -191,9 +194,11 @@ jobs:
             return 1
           }
           nothing_left() {
-            if pgrep -ax firecracker || [ -n "$(ls -A "$work")" ]; then
-              ls -A "$work"
-              echo "::error::$1 left a VM or a work directory"
+            local dirs
+            dirs=$(dirs)
+            if pgrep -ax firecracker || [ -n "$dirs" ]; then
+              echo "$dirs"
+              echo "::error::$1 left a VM or a directory"
               return 1
             fi
           }

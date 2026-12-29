@@ -60,7 +60,7 @@ named by its file, under a released `warden` and Firecracker, each pinned in
 `.github/workflows/ci.yml` by version and digest. It runs setup and doctor, a
 direct-boot build, an Ubuntu 24.04 build with a file of the context and an HTTPS
 page, and builds ended by `SIGINT`, by `SIGTERM` and by their VMMs killed, and
-checks that none leaves a VM or a work directory. Everything else that needs a
+checks that none leaves a VM or a directory behind. Everything else that needs a
 VM only the `linux-kvm` round below covers: `warden` at the kit pin, `kill -9`
 of `warden` or the driver, `--keep-vms` and `clean`, the suite's lifecycle tier,
 the proof of the build link, the relay's options and failures, and timing.
