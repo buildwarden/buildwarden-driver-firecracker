@@ -1,8 +1,9 @@
 # Installation
 
-The driver runs on an x86_64 Linux host with KVM. It is one file, which a
-[release](#from-a-release) has ready, or which is
-[built from this repository](#from-source).
+The driver runs on an x86_64 Linux host with KVM. It is one file, which `warden`
+[downloads](#install-the-driver). You can also install a
+[release's](#from-a-release) by hand, or [build it from this
+repository](#from-source).
 
 ## Prerequisites
 
@@ -22,9 +23,38 @@ sudo install -m 0755 release-$v-x86_64/firecracker-$v-x86_64 /usr/local/bin/fire
 sudo apt install iproute2 nftables iptables qemu-utils genisoimage
 ```
 
+## Install the driver
+
+It needs `warden` later than v0.7.0-dev.9, and no Go. Install it as yourself,
+without `sudo`, before the [first-time setup](#first-time-setup), which `sudo` runs:
+under `sudo`, `warden` downloads nothing, and finds the drivers of the user who ran
+`sudo`.
+
+```sh
+warden driver install firecracker
+warden driver list        # firecracker: installed
+```
+
+It comes from [BuildWarden's driver
+registry](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#driver-registries).
+v0.7.0-dev.10 knows no registry, so name it in the command:
+
+```sh
+WARDEN_REGISTRIES=https://buildwarden.github.io/buildwarden-registry warden driver install firecracker
+```
+
+A `warden` later than that one also downloads the driver by itself when a build needs
+it and it is not installed; the slots still need the setup first. Install it with
+v0.7.0-dev.10 even if `--driver firecracker` seems to work without: versions up to it
+have an old firecracker driver compiled into them, which they run when they find no
+other. This documentation is not about that one, and a later `warden` has none.
+
+The installed file is yours, and `sudo warden setup` runs it as root. Where that will
+not do, install a release's by hand, owned by root, as below.
+
 ## From a release
 
-It needs `warden` later than v0.7.0-dev.9, and no Go. Take the driver from the
+By hand, take the driver from the
 [releases](https://github.com/buildwarden/buildwarden-driver-firecracker/releases),
 and its registry entry, which has its digest:
 
@@ -40,12 +70,13 @@ The last line prints the entry's `location` when the file has the digest there,
 and nothing when it has not. The digest shows that the file is the one released,
 not who made it: nothing is signed. Then save the file as
 `warden-driver-firecracker` beside `warden`, which looks there too when it runs
-under `sudo`, whose `PATH` is not yours.
+under `sudo`, whose `PATH` is not yours. A driver that `warden` installed goes
+before one beside it: remove that one with `warden driver uninstall firecracker`.
 
 ```sh
 sudo install -m 0755 warden-driver-firecracker-linux-amd64 \
   "$(dirname "$(command -v warden)")/warden-driver-firecracker"
-warden driver list        # firecracker: this file, not "linked", warden's old copy
+warden driver list        # firecracker: this file
 ```
 
 Then do the [first-time setup](#first-time-setup).
@@ -135,8 +166,3 @@ initramfs it had recorded `missing` once.
 A driver from before it ran a relay release left
 `firecracker-relay-initramfs.cpio.gz` and `warden-relay-linux-amd64` in
 `dist/`: nothing reads them, and they can be removed.
-
-`warden` also has an old copy of the firecracker driver compiled into it, which
-is frozen and gets no changes. It runs that copy only when it finds no
-`warden-driver-firecracker`. Put this repository's driver beside `warden`, or on
-`PATH`, to run it instead.

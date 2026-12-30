@@ -32,9 +32,10 @@ which the driver downloads ([The relay](docs/driver.md#the-relay)).
 
 ## Installing
 
-Each
+`warden driver install firecracker`, then the slots' setup:
+[Installation](docs/installation.md#install-the-driver). Each
 [release](https://github.com/buildwarden/buildwarden-driver-firecracker/releases)
-has the driver as one file: [From a release](docs/installation.md#from-a-release).
+has the driver as one file.
 
 ## Building
 

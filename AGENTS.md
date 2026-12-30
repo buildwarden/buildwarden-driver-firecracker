@@ -40,8 +40,7 @@ The driver imports only the kit of buildwarden's module: `driver`,
 `driver/buildlink`, `driver/drivercmd`, `driver/linuxguest`,
 `driver/relaysource`, `driver/relayvm`, `driver/resolvers`,
 `driver/winguest`, `ledger` and `relaycfg` (a test in
-`cmd/warden-driver-firecracker` checks). buildwarden keeps a frozen copy of
-the driver, linked into `warden`, until its removal; changes are made here.
+`cmd/warden-driver-firecracker` checks).
 
 ## Tests
 
@@ -103,29 +102,7 @@ set takes them from a file, `--config $S/<case>.toml`.
 4. The suite: `make driver-conformance` with both tiers, the flags used
    recorded: `DRIVER_CONFORMANCE_FLAGS="--image <the file case 2 prepared>
    --exit-script $S/exit.sh"`, `exit.sh` being `reboot -f`.
-5. Comparison: setup, doctor, image list, image verify and a direct-boot
-   build's output, against a `warden` at the same pin with no driver binary
-   (the linked copy) on the same host. That copy boots its own Go relay, so it
-   runs from a buildwarden checkout at the pin: `git worktree add --detach` of
-   its clone at the version `go.mod` requires, there `make build` and `make
-   relay-vm ARCH=x86_64 NO_MODULES=1`, then into its `dist/`, copy
-   `tools/relay-vm/output/x86_64/initramfs.cpio.gz` as
-   `firecracker-relay-initramfs.cpio.gz`, and from this repository's
-   `internal/firecracker/guestfiles/` `vmlinux` as `firecracker-vmlinux`,
-   `initramfs.cpio.gz` as `firecracker-build-initramfs.cpio.gz` and
-   `link-channel` as `firecracker-build-initramfs.cpio.gz.link-channel`. They
-   differ only by the relay (the download line,
-   `relay.log`, the relay VM's own refusals and size, and what a build
-   reaches through it) and the binary's own changes (the driver list's line,
-   doctor's final `ok`, the kit's error prefix, clean's reaping of dead
-   builds, the fix texts naming `make build`, doctor's `guest files` line and
-   its refusal's own words, the kernel's and initramfs's lines of `image
-   verify`, the bug URL, `image list` printing firecracker's line before the linked
-   drivers' while any of them has a cached image, setup's line of the slots it
-   removed, and the build link: the per-build check, doctor's `build link:`
-   lines and host firewall posture line, setup's repair of a slot and its
-   firewalld check).
-6. The build link (DRV-83 cases 1 to 4): `make build-link`, then `sudo
+5. The build link (DRV-83 cases 1 to 4): `make build-link`, then `sudo
    dist/build-link`, on at least two slots with none in use and firewalld
    installed on the host (it need not run) for its firewalld case. Each case
    runs a disk-image build (`ubuntu:24.04`, which it prepares) and a direct-boot
@@ -135,7 +112,7 @@ set takes them from a file, `--config $S/<case>.toml`.
    carries, and each private address of the host, which stay `502`. Its
    lines and its evidence directory are the step's evidence; a case it
    reports `not run` gives the step back with the reason.
-7. The relay's release: a default direct-boot build twice, with no relay in
+6. The relay's release: a default direct-boot build twice, with no relay in
    the cache before the first (`~/.cache/warden/relay` moved aside, and put
    back after the case): the first says `Downloading relay`, the second does
    not; `warden inspect` passes, and `relay.log` has `started: mode vm`,
@@ -148,30 +125,25 @@ set takes them from a file, `--config $S/<case>.toml`.
    buildwarden/buildwarden-relay`) as `relay_source` with `relay_verify =
    "manifest"` builds; with `relay_verify` naming a wrong `sha256:` it is
    refused with no VM started.
-8. A relay VM that does not boot: a copy of the release whose
+7. A relay VM that does not boot: a copy of the release whose
    `linux-vm_amd64_initramfs` is an empty file, as `relay_source`, ends the
    build within seconds with `the relay VM stopped`, the console's last lines
    and the path of `relay.log`; `pgrep -x firecracker` then finds nothing, and
    a default build takes slot 0 (`starting relay on slot 0`).
-9. The relay VM's size, read from `machine-config` in `relay.json` in the
+8. The relay VM's size, read from `machine-config` in `relay.json` in the
    build's work directory while a build runs: with nothing set, the release's
    memory (512 MiB) and the default CPUs (4, or half the host's rounded up,
    whichever is lower: 1 on a host with 2); with `relay_memory_mb = 1024` and
    `relay_cpus = 2`, those, and the build passes. `relay_memory_mb = 256` and
    `relay_cpus = 33` are each refused with no VM started, and `relay_cpus = 0`
    by `doctor`.
-10. Timing, evidence with no limit: a direct-boot build of a script of one
+9. Timing, evidence with no limit: a direct-boot build of a script of one
     line, `true`, three times each, the wall time of `warden build` recorded
     (`time -p`), at `git merge-base HEAD origin/program/componentization` and
     at the head, on the same slots with nothing else running, after one build
     of each that is not counted. The first is a worktree of this repository at
-    that commit, after `make build` there. Where that commit still read its
-    guest files from `dist/` (its `Makefile` writes `dist/firecracker-vmlinux`),
-    its `dist/` gets the head's under the names of case 5, where
-    `tools/firecracker-vm` builds the same (else `make assets` there); where it
-    still ran the Go relay (its `Makefile` builds `warden-relay-linux-amd64`),
-    also case 5's `firecracker-relay-initramfs.cpio.gz`.
-11. One file:
+    that commit, after `make build` there.
+10. One file:
     - After `make build` alone, copy the driver into an empty directory and
       `warden` into another, neither with a source tree above it. With the
       driver's directory first on `PATH`, and no `go` there: `doctor` ends with
@@ -191,7 +163,7 @@ set takes them from a file, `--config $S/<case>.toml`.
       refused by a build, and `doctor` fails on its `guest files` line, both
       with `this warden-driver-firecracker was built without its guest files`
       and its fix, and no Firecracker starts.
-12. A release's file, when the pull request has the label `release`, from the
+11. A release's file, when the pull request has the label `release`, from the
     artifact `release` of the dry run at the pushed head, downloaded as
     [`docs/releasing.md`](docs/releasing.md), "A dry run", says, its execute
     permission restored there:
