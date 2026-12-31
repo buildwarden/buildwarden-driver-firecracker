@@ -32,7 +32,8 @@ which the driver downloads ([The relay](docs/driver.md#the-relay)).
 
 ## Installing
 
-`warden driver install firecracker`, then the slots' setup:
+`warden driver install firecracker`, then the slots' setup; `warden` v0.7.0-dev.10
+must also be told the registry:
 [Installation](docs/installation.md#install-the-driver). Each
 [release](https://github.com/buildwarden/buildwarden-driver-firecracker/releases)
 has the driver as one file.
