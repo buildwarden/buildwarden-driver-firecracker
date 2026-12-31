@@ -14,12 +14,11 @@ and `sudo warden doctor` checks every part ([The build link](#the-build-link)).
 
 The driver is the program `warden-driver-firecracker`, which `warden` runs
 through the driver contract. `warden` finds it on `PATH`, else in the folder
-where `warden driver install` puts drivers, else beside itself, and then runs it
-in place of the old copy compiled into `warden`, which is frozen; `warden driver
-list` shows which runs
+where `warden driver install` puts drivers, else beside itself; `warden driver
+list` shows which file runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
-[Installation](installation.md) takes it from a release, or builds it with
-`warden` beside it. It is one file: what it puts into a build VM is embedded in
+[Installation](installation.md) has how `warden` installs it, and how to take it
+from a release or build it yourself. It is one file: what it puts into a build VM is embedded in
 it when it is built ([Guest files](#guest-files)), so it can be copied anywhere
 by itself.
 
@@ -45,8 +44,8 @@ arm64 hosts are not supported yet.
 
 Every build VM boots a pinned guest kernel (Linux 6.1 LTS with every feature
 built in), a direct-boot build a small initramfs too, and each runs
-`warden-io`. Take the driver from a [release](installation.md#from-a-release), or
-build it, on an x86_64 Linux host, in this repository:
+`warden-io`. Let `warden` [install the driver](installation.md#install-the-driver),
+or build it, on an x86_64 Linux host, in this repository:
 
 ```sh
 make build
@@ -211,8 +210,8 @@ unsafe or ineffective:
   rule` lines that let `wfc*u` traffic through.
 
 The slots are runtime state and vanish at reboot. Run setup at boot with a
-systemd unit (`builder` is the user builds run as, and
-`warden-driver-firecracker` is installed beside `/usr/local/bin/warden`):
+systemd unit (`builder` is the user builds run as, whose installed driver
+`SUDO_USER` has `warden` find; one beside `/usr/local/bin/warden` does as well):
 
 ```ini
 # /etc/systemd/system/warden-firecracker.service
