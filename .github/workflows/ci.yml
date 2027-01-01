@@ -90,14 +90,14 @@ jobs:
   # on a released Firecracker, both pinned by version and digest and moved
   # together by hand. Nothing of this repository but that driver is used, so
   # there is no checkout. Each command names the driver by its file: warden then
-  # looks up no other, neither the old copy linked into it nor a registry's.
+  # looks up no other, neither an installed one nor a registry's.
   vm-build:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      WARDEN_VERSION: 0.7.0-dev.10
-      WARDEN_SHA256: c2c4bae34d1538c8031de850eefa51b5f38d71cb3d2042056a3441fa116154c5
+      WARDEN_VERSION: 0.7.0-dev.11
+      WARDEN_SHA256: b8bc53a0dde6915470c080e6a9c24a253a20c3813e6de6b7aa629e23cb2ae3f8
       FIRECRACKER_VERSION: v1.17.0
       FIRECRACKER_SHA256: 06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558
       DRIVER: ${{ github.workspace }}/driver/warden-driver-firecracker

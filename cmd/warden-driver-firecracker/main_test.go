@@ -69,7 +69,9 @@ func TestImportsStayInsideTheKit(t *testing.T) {
 }
 
 // lookups are the kit's searches for guest files beside the program and in a
-// source tree, which serve buildwarden's frozen copies, by package.
+// source tree, which are not for a released driver, by package. Find and Bundled
+// left the kit with buildwarden's own copies of the drivers; they stay named
+// here, so that one that comes back is not used unseen.
 var lookups = map[string][]string{
 	"driver":             {"GuestBinary", "ModuleRoot", "SetModuleRootForTests"},
 	"driver/linuxguest":  {"Seed"},

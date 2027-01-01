@@ -3,13 +3,12 @@ module github.com/buildwarden/buildwarden-driver-firecracker
 go 1.26.3
 
 require (
-	github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227214035-b75450546d52
+	github.com/buildwarden/buildwarden v0.7.0-dev.11
 	golang.org/x/sys v0.47.0
 )
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect

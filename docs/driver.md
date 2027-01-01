@@ -30,9 +30,9 @@ by itself.
 - For disk-image builds: `qemu-img` (`qemu-utils`) and `genisoimage` or
   `mkisofs`
 - An upstream DNS server that is not on the host itself (see below)
-- `warden` later than 0.7.0-dev.9: that one and any older one refuse the
-  driver, whose `describe` leaves out a capability they require. `make build`
-  builds one at the kit pin
+- `warden` v0.7.0-dev.10 or later: an older one refuses the driver, whose
+  `describe` leaves out a capability it requires. `make build` builds one at the
+  kit pin
 - Memory for both VMs of each build that runs at once: by default 4096 MiB
   for the build VM and 512 MiB for [the relay's](#the-relay), which was 256
   before the driver ran a relay release. With 16 slots busy the relays alone
@@ -86,11 +86,11 @@ The relay VM is the `linux-vm/v1` entry of a
 [buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release,
 for x86_64: a kernel and an initramfs whose one service is the relay, which
 Firecracker boots unchanged. The driver runs one release unless you name
-another, `v1.0.0-dev.1`, which it downloads once into `~/.cache/warden` and
+another, `v1.0.0-dev.2`, which it downloads once into `~/.cache/warden` and
 says so:
 
 ```
-[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
+[warden] Downloading relay 1.0.0-dev.2 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.2/
 ```
 
 These keys, in `[driver.firecracker]` for this driver alone or in `[driver]`
@@ -108,7 +108,7 @@ has what each accepts):
 
 ```toml
 [driver.firecracker]
-relay_source = "/srv/relay/v1.0.0-dev.1"
+relay_source = "/srv/relay/v1.0.0-dev.2"
 relay_verify = "manifest"
 relay_memory_mb = 1024
 relay_cpus = 2
@@ -121,6 +121,10 @@ is raised or lowered to fit. `relay_cpus` may be more than the host has.
 what depends on the release, `relay_memory_mb`'s least value among it, is
 checked by the build. To use a release with no network, download its files
 into a directory and name it as `relay_source`.
+
+A release of BuildWarden's relay older than `v1.0.0-dev.1` is refused before any
+VM starts: its manifest names a mode, `host`, that a relay's release no longer
+has. Name a later release.
 
 The files are copied into the build's work directory before they are checked,
 and Firecracker boots the copies.
