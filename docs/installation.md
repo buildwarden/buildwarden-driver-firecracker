@@ -25,7 +25,7 @@ sudo apt install iproute2 nftables iptables qemu-utils genisoimage
 
 ## Install the driver
 
-It needs `warden` later than v0.7.0-dev.9, and no Go. Install it as yourself,
+It needs `warden` v0.7.0-dev.10 or later, and no Go. Install it as yourself,
 without `sudo`, before the [first-time setup](#first-time-setup), which `sudo` runs:
 under `sudo`, `warden` downloads nothing, and finds the drivers of the user who ran
 `sudo`.
@@ -43,7 +43,7 @@ v0.7.0-dev.10 knows no registry, so name it in the command:
 WARDEN_REGISTRIES=https://buildwarden.github.io/buildwarden-registry warden driver install firecracker
 ```
 
-A `warden` later than that one also downloads the driver by itself when a build needs
+`warden` v0.7.0-dev.11 or later also downloads the driver by itself when a build needs
 it and it is not installed; the slots still need the setup first. Install it with
 v0.7.0-dev.10 even if `--driver firecracker` seems to work without: versions up to it
 have an old firecracker driver compiled into them, which they run when they find no
@@ -59,7 +59,7 @@ By hand, take the driver from the
 and its registry entry, which has its digest:
 
 ```sh
-version=v1.0.0-dev.1
+version=v1.0.0-dev.2
 base=https://github.com/buildwarden/buildwarden-driver-firecracker/releases/download/$version
 curl -fLO $base/warden-driver-firecracker-linux-amd64
 curl -fLO $base/registry-entry-firecracker-linux-amd64.json

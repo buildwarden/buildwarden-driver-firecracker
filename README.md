@@ -24,7 +24,7 @@ the order of the phases:
 - `docs/`: the [driver's guide](docs/driver.md), its
   [installation](docs/installation.md) and [how it is released](docs/releasing.md).
 
-`go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
+`go.mod` requires `github.com/buildwarden/buildwarden` at a release, the kit
 pin. `warden`, `warden-io` and the contract's conformance suite are built
 from that pin too, never from a checkout. The relay is a release of
 [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay),

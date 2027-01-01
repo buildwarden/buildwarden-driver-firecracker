@@ -43,8 +43,8 @@ by a new version.
 2. Tag that commit and push the tag, alone:
 
    ```sh
-   git tag v1.0.0-dev.1 <commit>
-   git push origin v1.0.0-dev.1
+   git tag v1.0.0-dev.2 <commit>
+   git push origin v1.0.0-dev.2
    ```
 
 ## The source
