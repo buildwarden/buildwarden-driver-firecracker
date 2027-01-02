@@ -1,0 +1,15 @@
+-N WARDEN-FC-FWD
+-A WARDEN-FC-FWD -s 100.64.88.2/32 -i wfc0u -o eth0 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A WARDEN-FC-FWD -d 100.64.88.2/32 -i eth0 -o wfc0u -p tcp -m tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1241:65535 -j TCPMSS --set-mss 1240
+-A WARDEN-FC-FWD -s 100.64.88.2/32 -i wfc0u -o eth0 -j ACCEPT
+-A WARDEN-FC-FWD -d 100.64.88.2/32 -i eth0 -o wfc0u -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A WARDEN-FC-FWD -i wfc0u -j DROP
+-A WARDEN-FC-FWD -i wfc0b -o wfc0b -j ACCEPT
+-A WARDEN-FC-FWD -s 100.64.88.6/32 -i wfc1u -o eth0 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A WARDEN-FC-FWD -d 100.64.88.6/32 -i eth0 -o wfc1u -p tcp -m tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1241:65535 -j TCPMSS --set-mss 1240
+-A WARDEN-FC-FWD -s 100.64.88.6/32 -i wfc1u -o eth0 -j ACCEPT
+-A WARDEN-FC-FWD -d 100.64.88.6/32 -i eth0 -o wfc1u -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A WARDEN-FC-FWD -i wfc1u -j DROP
+-A WARDEN-FC-FWD -i wfc1b -o wfc1b -j ACCEPT
+-A WARDEN-FC-FWD -i wfc+ -j DROP
+-A WARDEN-FC-FWD -o wfc+ -j DROP

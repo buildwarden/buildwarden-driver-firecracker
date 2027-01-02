@@ -1,0 +1,6 @@
+-N WARDEN-FC-OUT
+-A WARDEN-FC-OUT -d 100.64.88.2/32 -o wfc0u -p tcp -m tcp --dport 8301 -m conntrack --ctstate NEW -m owner --uid-owner 1000 -j ACCEPT
+-A WARDEN-FC-OUT -d 100.64.88.6/32 -o wfc1u -p tcp -m tcp --dport 8301 -m conntrack --ctstate NEW -m owner --uid-owner 1000 -j ACCEPT
+-A WARDEN-FC-OUT -d 100.64.88.0/22 -o wfc+ -m conntrack --ctstate ESTABLISHED -j ACCEPT
+-A WARDEN-FC-OUT -d 100.64.88.0/22 -o wfc+ -p icmp -m conntrack --ctstate RELATED -j ACCEPT
+-A WARDEN-FC-OUT -o wfc+ -j DROP

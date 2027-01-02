@@ -1,0 +1,46 @@
+# The source of the programs in the driver that are not under this project's
+# licence or a permissive one of Go's: the Linux kernel, which build-kernel.sh
+# compiles, Alpine's BusyBox, busybox-static, and what is linked into that
+# BusyBox. Every release links this source and offers it (source-offer.txt),
+# and fetch-sources.sh downloads and checks it. build-initramfs.sh holds the
+# recipe of BusyBox to the package it embeds; the test holds the kernel to
+# build-kernel.sh, and source-offer.txt to this file.
+#
+# build linux <version> <licence>
+#     what build-kernel.sh compiles, with kernel-required.config
+# recipe <directory of main in Alpine's aports> <version> <commit> <licence>
+#     what built a package: its .PKGINFO's origin, pkgver, commit and license
+# file <SHA-256 or SHA-512> <URL>
+#     an upstream file of the build or the recipe above, with the sum
+#     build-kernel.sh or the APKBUILD gives
+# license <path>
+#     a licence text in the file above
+#
+# To move the kernel, set here what build-kernel.sh has. To move the package,
+# take its recipe from its .PKGINFO or from the branch's APKINDEX (o:, V:, c:,
+# L:), and its files from the APKBUILD at that commit. A BusyBox does not record
+# the versions of musl, utmps and skalibs linked into it: take those the branch
+# had when it was built (its builddate).
+#
+# The files of utmps and skalibs are Alpine's own copies, not skarnet.org's,
+# which the APKBUILD names and a release cannot count on reaching. When either
+# moves, its file is at
+# https://distfiles.alpinelinux.org/distfiles/v<Alpine's version>/<file>, under
+# the file name in the APKBUILD's source, and the APKBUILD's sum holds for it.
+build linux 6.1.191 GPL-2.0-only
+file 02f15b77d213e15607923832ef9382e2414ea90df6c007f15a910e139645c35d https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.191.tar.xz
+license linux-6.1.191/COPYING
+license linux-6.1.191/LICENSES/preferred/GPL-2.0
+file 153ca1b40f3312bfb40b7587b471ea548a915f98f480f0d0892a1537957a2147 https://raw.githubusercontent.com/firecracker-microvm/firecracker/v1.17.0/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config
+recipe busybox 1.37.0-r15 d1223d17de732dfaa0df73a31ae56537ccc42f2d GPL-2.0-only
+file ad8fd06f082699774f990a53d7a73b189ed404fe0a2166aff13eae4d9d8ee5c9239493befe949c98801fe7897520dbff3ed0224faa7205854ce4fa975e18467e https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+license busybox-1.37.0/LICENSE
+recipe musl 1.2.5-r12 5245849e14d213abe18d589b4b80d65793327940 MIT
+file 7bb7f7833923cd69c7a1a9b8a5f1784bfd5289663eb6061dcd43d583e45987df8a68a1be05d75cc1c88a3f5b610653d1a70f4a9cff4d8f7fd41ae73ee058c17c https://musl.libc.org/releases/musl-1.2.5.tar.gz
+license musl-1.2.5/COPYRIGHT
+recipe utmps 0.1.2.3-r2 ea7aa65df4a6d38d6f3386f712d8e1d518e934c9 ISC
+file 41822b5ef582c86cd2439f13c88871bef2d496e6c7ae5493d9e2be70c7cf2f25656dedf045b4dbe925b1c6b3bfbadc7430a898ccc56951f096e768990a9735df https://distfiles.alpinelinux.org/distfiles/v3.21/utmps-0.1.2.3.tar.gz
+license utmps-0.1.2.3/COPYING
+recipe skalibs 2.14.3.0-r0 75d88451d8c525124c5126a05c1a33d98b3940fe ISC
+file f40222740494425477252e78c772edda3f6cb201723558c513acb6c87d55a0f3432c918acf112c9457ed3ff0ee71bf5192f61b1c9070e668f219fd6d3f6f3bfa https://distfiles.alpinelinux.org/distfiles/v3.21/skalibs-2.14.3.0.tar.gz
+license skalibs-2.14.3.0/COPYING

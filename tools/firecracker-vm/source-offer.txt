@@ -1,0 +1,28 @@
+The Linux kernel in the driver is kernel.org's Linux 6.1.191, unchanged, which this project compiles with Firecracker's guest configuration and its own. The BusyBox in it is Alpine Linux's package busybox-static 1.37.0-r15, from Alpine 3.21, unchanged. They are licensed under the GNU General Public License, version 2:
+
+- https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Linked into that BusyBox are Alpine's musl 1.2.5-r12, under the MIT license, and utmps 0.1.2.3-r2 and skalibs 2.14.3.0-r0, under the ISC license.
+
+The kernel's source is kernel.org's file, Firecracker's configuration, and build-kernel.sh and kernel-required.config in the directory tools/firecracker-vm of buildwarden-driver-firecracker, at the tag of the release:
+
+- https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.191.tar.xz (sha256 02f15b77d213e15607923832ef9382e2414ea90df6c007f15a910e139645c35d)
+- https://raw.githubusercontent.com/firecracker-microvm/firecracker/v1.17.0/resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config (sha256 153ca1b40f3312bfb40b7587b471ea548a915f98f480f0d0892a1537957a2147)
+- https://github.com/buildwarden/buildwarden-driver-firecracker
+
+The source of BusyBox and of what is linked into it is Alpine's build recipes, with their patches and configurations, and the upstream files that they name:
+
+- https://github.com/alpinelinux/aports/tree/d1223d17de732dfaa0df73a31ae56537ccc42f2d/main/busybox
+- https://busybox.net/downloads/busybox-1.37.0.tar.bz2 (sha512 ad8fd06f082699774f990a53d7a73b189ed404fe0a2166aff13eae4d9d8ee5c9239493befe949c98801fe7897520dbff3ed0224faa7205854ce4fa975e18467e)
+- https://github.com/alpinelinux/aports/tree/5245849e14d213abe18d589b4b80d65793327940/main/musl
+- https://musl.libc.org/releases/musl-1.2.5.tar.gz (sha512 7bb7f7833923cd69c7a1a9b8a5f1784bfd5289663eb6061dcd43d583e45987df8a68a1be05d75cc1c88a3f5b610653d1a70f4a9cff4d8f7fd41ae73ee058c17c)
+- https://github.com/alpinelinux/aports/tree/ea7aa65df4a6d38d6f3386f712d8e1d518e934c9/main/utmps
+- https://distfiles.alpinelinux.org/distfiles/v3.21/utmps-0.1.2.3.tar.gz (sha512 41822b5ef582c86cd2439f13c88871bef2d496e6c7ae5493d9e2be70c7cf2f25656dedf045b4dbe925b1c6b3bfbadc7430a898ccc56951f096e768990a9735df)
+- https://github.com/alpinelinux/aports/tree/75d88451d8c525124c5126a05c1a33d98b3940fe/main/skalibs
+- https://distfiles.alpinelinux.org/distfiles/v3.21/skalibs-2.14.3.0.tar.gz (sha512 f40222740494425477252e78c772edda3f6cb201723558c513acb6c87d55a0f3432c918acf112c9457ed3ff0ee71bf5192f61b1c9070e668f219fd6d3f6f3bfa)
+
+All of that source is also a file of the release itself, warden-driver-firecracker-sources.tar.
+
+For three years from the date of each release of buildwarden-driver-firecracker that carries these programs, its maintainers will give anyone who asks a complete machine-readable copy of the corresponding source code of the kernel and BusyBox, with what is linked into it, to be distributed under sections 1 and 2 of that license on a medium customarily used for software interchange, for a charge no more than the cost of physically sending it. To ask, open an issue:
+
+- https://github.com/buildwarden/buildwarden-driver-firecracker/issues
