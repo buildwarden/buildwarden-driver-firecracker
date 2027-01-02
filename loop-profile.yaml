@@ -3,7 +3,7 @@
 # this file. The fast gate runs on a Linux worker; the platform gate vets
 # the files built for the other systems from there.
 version: 1
-trunk: program/componentization
+trunk: main
 fast_gate:
   - [make, lint]
   - [make, test]

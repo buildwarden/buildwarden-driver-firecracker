@@ -4,7 +4,7 @@ A tag makes a release, with no other approval. Push one tag at a time:
 
 | Tag | On | Published as | Who can push it |
 |---|---|---|---|
-| `vX.Y.Z-dev.N`, `vX.Y.Z-rc.N`, N from 1 | `program/componentization` | a GitHub pre-release, never marked latest | anyone with write access to this repository |
+| `vX.Y.Z-dev.N`, `vX.Y.Z-rc.N`, N from 1 | `main` | a GitHub pre-release, never marked latest | anyone with write access to this repository |
 | `vX.Y.Z` | `main` | a release | only whom the repository's rule `release tags reserved` lets by: an admin of the organization, and the one GitHub app it names |
 
 These are the relay's rules too. A second rule, `tags immutable`, lets nobody
@@ -35,16 +35,16 @@ by a new version.
 
 ## Before tagging
 
-1. Run `ci` again on the branch's last commit, from the Actions page. Its
+1. Run `ci` again on `main`'s last commit, from the Actions page. Its
    `build` job downloads the pinned Alpine package, `busybox-static`, each time,
    and Alpine keeps only a branch's current one. If it is gone, the job fails
    naming it: move its pin first, by an ordinary change ("When Alpine has removed
    the package"). Alpine can still move between this and the tag.
-2. Tag that commit and push the tag, alone:
+2. Tag that commit, with an annotated tag, and push the tag, alone:
 
    ```sh
-   git tag v1.0.0-dev.2 <commit>
-   git push origin v1.0.0-dev.2
+   git tag -a -m <tag> <tag> <commit>
+   git push origin <tag>
    ```
 
 ## The source

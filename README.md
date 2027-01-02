@@ -52,8 +52,7 @@ make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
 `dist/warden` then runs `dist/warden-driver-firecracker` for `--driver
 firecracker`; see [Installation](docs/installation.md).
 
-Work lands on the program trunk, `program/componentization`, by merged pull
-requests only, and reaches `main` in the program's landing merge.
+Work lands on `main`, by merged pull requests only.
 
 ## License
 

@@ -139,7 +139,7 @@ set takes them from a file, `--config $S/<case>.toml`.
    by `doctor`.
 9. Timing, evidence with no limit: a direct-boot build of a script of one
     line, `true`, three times each, the wall time of `warden build` recorded
-    (`time -p`), at `git merge-base HEAD origin/program/componentization` and
+    (`time -p`), at `git merge-base HEAD origin/main` and
     at the head, on the same slots with nothing else running, after one build
     of each that is not counted. The first is a worktree of this repository at
     that commit, after `make build` there.
@@ -187,9 +187,8 @@ dist/warden doctor --driver firecracker` passes.
 
 ## Working here
 
-- `program/componentization` is the program trunk. It is not a trunk: it moves only by
-  merged pull requests, and no agent pushes to it directly, force-pushes it or
-  deletes it.
+- `main` is the trunk. It moves only by merged pull requests: no agent pushes
+  to it, force-pushes it or deletes it.
 - Never push `main`, force-push, or delete a remote branch (FLOW-16, FLOW-17).
 - Agent sessions are recorded only to `buildwarden/buildwarden-sessions` (FLOW-18):
   `.entire/settings.json` names it, and the `sessions-private` check enforces
